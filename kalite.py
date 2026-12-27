@@ -2,14 +2,15 @@ import json, time
 import numpy as np, pandas as pd, yfinance as yf
 import engine as E
 
-NA_SEKTOR = {"Banka", "Aracı Kurum"}
+NA_SEKTOR = {"Banka", "Aracı Kurum", "Sigorta", "Finans"}
 
 def _init():
     con = E.db(); con.execute("CREATE TABLE IF NOT EXISTS quality(symbol TEXT PRIMARY KEY, j TEXT, updated REAL)"); con.commit(); return con
 
 def needs_update(days=7):
-    con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone(); con.close()
-    return (not r[1]) or (time.time() - (r[0] or 0) > days * 86400)
+    con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone()
+    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 2%'").fetchone()[0]; con.close()
+    return (not r[1]) or old > 0 or (time.time() - (r[0] or 0) > days * 86400)
 
 def _g(df, names, i=0):
     if df is None or getattr(df, "empty", True) or i >= df.shape[1]: return np.nan
@@ -103,16 +104,16 @@ def compute(sector, bs, fin, cf, info):
     if sector in NA_SEKTOR:
         az, abz, bm, bb = np.nan, "Uygulanamaz", np.nan, "Uygulanamaz"; nr, nw = "Uygulanamaz", "Finansal şirketlerde nakit akışı analizi anlamlı değil."
     return dict(Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=info.get("revenueGrowth"), KarBuyume=info.get("earningsGrowth"))
+        Kalite=label(sector, abz, pf, bb), v=2, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=info.get("revenueGrowth"), KarBuyume=info.get("earningsGrowth"))
 
 def update_quality(symbols=None, progress=None):
-    symbols = symbols or E.SYMBOLS; con = _init()
+    symbols = symbols or E.fund_set(); con = _init()
     for i, s in enumerate(symbols):
         try:
             t = yf.Ticker(s + ".IS"); info = {}
             try: info = t.info or {}
             except Exception: pass
-            res = compute(E.SEKTOR.get(s, "Diğer"), t.balance_sheet, t.financials, t.cashflow, info)
+            res = compute(E.sector_of(s), t.balance_sheet, t.financials, t.cashflow, info)
             con.execute("INSERT OR REPLACE INTO quality VALUES(?,?,?)", (s, json.dumps(res, default=lambda o: None), time.time())); con.commit()
         except Exception: pass
         if progress: progress((i + 1) / len(symbols), s)
@@ -124,7 +125,7 @@ def load_all():
     for s, j in rows:
         d = json.loads(j); d["Sembol"] = s; out.append(d)
     df = pd.DataFrame(out)
-    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume"]:
+    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"]:
         if c in df: df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 

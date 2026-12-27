@@ -4,9 +4,11 @@ import numpy as np, pandas as pd, yfinance as yf
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(BASE, "bist.db")
 CFG = os.path.join(BASE, "ayarlar.json")
-SYMBOLS = """AKBNK ARCLK ASELS BIMAS EKGYO ENKAI EREGL FROTO GARAN GUBRF HEKTS ISCTR KCHOL KONTR KRDMD MGROS
+CORE = """AKBNK ARCLK ASELS BIMAS EKGYO ENKAI EREGL FROTO GARAN GUBRF HEKTS ISCTR KCHOL KONTR KRDMD MGROS
 ODAS OYAKC PETKM PGSUS SAHOL SASA SISE TAVHL TCELL THYAO TOASO TTKOM TUPRS YKBNK VESTL DOHOL AKSEN ALARK
 CIMSA TKFEN ULKER AEFES CCOLA SOKM MAVI ISMEN HALKB VAKBN TSKB ENJSA AGHOL BRSAN CANTE""".split()
+from semboller import ALL_SYMBOLS
+SYMBOLS = sorted(set(ALL_SYMBOLS) | set(CORE))
 SEKTOR = {**dict.fromkeys("AKBNK GARAN ISCTR YKBNK HALKB VAKBN TSKB".split(), "Banka"), "ISMEN": "Aracı Kurum",
  **dict.fromkeys("KCHOL SAHOL DOHOL AGHOL".split(), "Holding"), **dict.fromkeys("ARCLK VESTL".split(), "Dayanıklı Tüketim"),
  **dict.fromkeys("FROTO TOASO".split(), "Otomotiv"), "ASELS": "Savunma", **dict.fromkeys("AKSEN ODAS ENJSA ALARK CANTE".split(), "Enerji"),
@@ -30,7 +32,9 @@ def last_update():
     con = db(); r = con.execute("SELECT v FROM meta WHERE k='px'").fetchone(); con.close(); return r[0] if r else 0
 def mark_update():
     con = db(); con.execute("INSERT OR REPLACE INTO meta VALUES('px',?)", (time.time(),)); con.commit(); con.close()
-def needs_update(hours=3): return time.time() - last_update() > hours * 3600
+def needs_update(hours=3):
+    con = db(); n = con.execute("SELECT COUNT(DISTINCT symbol) FROM prices").fetchone()[0]; con.close()
+    return n < 0.9 * len(SYMBOLS) or time.time() - last_update() > hours * 3600
 
 def load_cfg():
     try: return json.load(open(CFG, encoding="utf-8"))
@@ -44,30 +48,67 @@ def telegram(msg):
         urllib.request.urlopen(f"https://api.telegram.org/bot{c['telegram_token']}/sendMessage", data, timeout=15); return True
     except Exception: return False
 
-def update_prices(symbols=SYMBOLS, progress=None):
-    con = db(); ok = 0
-    for i, s in enumerate(symbols):
-        try:
-            n = con.execute("SELECT COUNT(*) FROM prices WHERE symbol=?", (s,)).fetchone()[0]
-            h = yf.Ticker(s + ".IS").history(period="2y" if n < 200 else "1mo", auto_adjust=True)
-            if len(h):
-                rows = [(s, str(ix.date()), r.Open, r.High, r.Low, r.Close, r.Volume) for ix, r in h.iterrows()]
-                con.executemany("INSERT OR REPLACE INTO prices VALUES(?,?,?,?,?,?,?)", rows); ok += 1
-        except Exception: pass
-        if progress: progress((i + 1) / len(symbols), s)
-    con.commit(); con.close()
+YF_SEKTOR = {"Financial Services": "Finans", "Industrials": "Sanayi", "Basic Materials": "Hammadde", "Consumer Cyclical": "Tüketim",
+ "Consumer Defensive": "Gıda-Perakende", "Energy": "Enerji", "Utilities": "Enerji", "Real Estate": "GYO", "Technology": "Teknoloji",
+ "Communication Services": "İletişim", "Healthcare": "Sağlık"}
+def yf_sector(inf):
+    ind = (inf.get("industry") or "").lower(); sec = inf.get("sector") or ""
+    if "bank" in ind: return "Banka"
+    if "capital markets" in ind or "brokerage" in ind: return "Aracı Kurum"
+    if "insurance" in ind: return "Sigorta"
+    return YF_SEKTOR.get(sec, "Diğer")
+
+def sector_of(s):
+    if s in SEKTOR: return SEKTOR[s]
+    con = db(); r = con.execute("SELECT sector FROM fund WHERE symbol=?", (s,)).fetchone(); con.close()
+    return r[0] if r and r[0] else "Diğer"
+
+def fund_set(n=100):
+    con = db()
+    try:
+        rows = con.execute("""SELECT symbol FROM (SELECT symbol, AVG(close*volume) v FROM (SELECT symbol, close, volume,
+            ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) rn FROM prices) WHERE rn<=20 GROUP BY symbol) ORDER BY v DESC LIMIT ?""", (n,)).fetchall()
+    except Exception: rows = []
+    con.close(); return sorted(set(r[0] for r in rows) | set(CORE))
+
+def _save(con, h, s):
+    h = h.dropna(subset=["Close"])
+    if not len(h): return 0
+    rows = [(s, str(ix.date()), float(r.Open), float(r.High), float(r.Low), float(r.Close), float(r.Volume) if pd.notna(r.Volume) else 0.0) for ix, r in h.iterrows()]
+    con.executemany("INSERT OR REPLACE INTO prices VALUES(?,?,?,?,?,?,?)", rows); return 1
+
+def update_prices(symbols=None, progress=None, chunk=40):
+    symbols = symbols or SYMBOLS; con = db(); ok = 0
+    have = dict(con.execute("SELECT symbol, COUNT(*) FROM prices GROUP BY symbol").fetchall())
+    groups = [("2y", [s for s in symbols if have.get(s, 0) < 200]), ("1mo", [s for s in symbols if have.get(s, 0) >= 200])]
+    total = len(symbols); done = 0
+    for per, lst in groups:
+        for k in range(0, len(lst), chunk):
+            part = lst[k:k + chunk]
+            try:
+                df = yf.download([s + ".IS" for s in part], period=per, auto_adjust=True, group_by="ticker", threads=True, progress=False)
+                for s in part:
+                    try:
+                        h = df[s + ".IS"] if isinstance(df.columns, pd.MultiIndex) else df
+                        ok += _save(con, h, s)
+                    except Exception: pass
+                con.commit()
+            except Exception: pass
+            done += len(part)
+            if progress: progress(min(done / total, 1.0), f"{done}/{total}")
+    con.close()
     if ok: mark_update()
     return ok
 
-def update_fund(symbols=SYMBOLS, force=False, progress=None):
-    con = db(); now = time.time()
+def update_fund(symbols=None, force=False, progress=None):
+    symbols = symbols or fund_set(); con = db(); now = time.time()
     for i, s in enumerate(symbols):
         r = con.execute("SELECT updated FROM fund WHERE symbol=?", (s,)).fetchone()
         if r and not force and now - r[0] < 7 * 86400: continue
         try:
             inf = yf.Ticker(s + ".IS").info
-            con.execute("INSERT OR REPLACE INTO fund VALUES(?,?,?,?,?,?,?,?)", (s, inf.get("shortName", s), SEKTOR.get(s, "Diğer"),
-                inf.get("returnOnEquity"), inf.get("profitMargins"), inf.get("debtToEquity"), inf.get("revenueGrowth"), now))
+            con.execute("INSERT OR REPLACE INTO fund VALUES(?,?,?,?,?,?,?,?)", (s, inf.get("shortName", s), SEKTOR.get(s) or yf_sector(inf),
+                inf.get("returnOnEquity"), inf.get("profitMargins"), inf.get("debtToEquity"), inf.get("revenueGrowth"), now)); con.commit()
         except Exception: pass
         if progress: progress((i + 1) / len(symbols), s)
     con.commit(); con.close()
@@ -165,7 +206,7 @@ def score_symbol(s, f=None):
     ret = lambda n: round((c / d.close.iloc[-1-n] - 1) * 100, 1) if len(d) > n else np.nan
     sup, res = sr(d); vt = votes(d)
     return dict(Sembol=s, Fiyat=round(c, 2), Gunluk=round((c / p.close - 1) * 100, 2), Skor=round(total, 1), Trend=t, Momentum=m, Yapi=st, Likidite=lv,
-        Temel=round(fp, 1), TemelVeri=has, RSI=round(x.rsi, 1), ADX=round(x.adx, 1), Sinyal=sig, Tarih=str(d.index[-1].date()),
+        Temel=round(fp, 1), TemelVeri=has, IslemHacmi=round(x.volma * c / 1e6, 1), RSI=round(x.rsi, 1), ADX=round(x.adx, 1), Sinyal=sig, Tarih=str(d.index[-1].date()),
         G1H=ret(5), G1A=ret(21), G3A=ret(63), G1Y=ret(250), Zirve52=round((c / d.high.tail(250).max() - 1) * 100, 1),
         HacimOran=round(x.volume / x.volma, 2) if x.volma else np.nan, ATRyuzde=round(x.atr / c * 100, 2),
         BBpoz=round((c - x.bb_lo) / (x.bb_up - x.bb_lo), 2) if x.bb_up != x.bb_lo else 0.5,
@@ -178,7 +219,7 @@ def all_scores():
         f = fd.loc[s] if s in fd.index else None
         r = score_symbol(s, f)
         if r:
-            r["Sektor"] = SEKTOR.get(s, "Diğer"); r["Ad"] = f["name"] if f is not None and f["name"] else s
+            r["Sektor"] = SEKTOR.get(s) or (f["sector"] if f is not None and f["sector"] else "Diğer"); r["Ad"] = f["name"] if f is not None and f["name"] else s
             for k, col in [("ROE", "roe"), ("Marj", "margin"), ("BorcOz", "de"), ("Buyume", "growth")]:
                 r[k] = f[col] if f is not None else np.nan
             rows.append(r)

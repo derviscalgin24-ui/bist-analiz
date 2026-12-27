@@ -2,6 +2,9 @@ import streamlit as st, pandas as pd, numpy as np, plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import engine as E
 import kalite as K
+import valuation as VAL
+import patterns as PTN
+import kap_veri as KAPV
 
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
 st.title("📈 BIST Analiz Merkezi")
@@ -11,7 +14,7 @@ E.db().close()
 if "auto" not in st.session_state:
     st.session_state.auto = True
     if E.needs_update(3):
-        bar = st.progress(0.0, "Veriler güncelleniyor (ilk açılışta 3-6 dk sürebilir)...")
+        bar = st.progress(0.0, "Veriler güncelleniyor. İlk açılış 10-15 dk sürebilir, ekranı açık tut...")
         E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
         E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
         bar.empty(); st.cache_data.clear()
@@ -39,6 +42,10 @@ with st.sidebar:
         c = E.load_cfg(); tk = st.text_input("Bot token", c.get("telegram_token", ""), type="password"); ci = st.text_input("Chat ID", c.get("telegram_chat_id", ""))
         if st.button("Kaydet"): E.save_cfg({"telegram_token": tk, "telegram_chat_id": ci}); st.success("Kaydedildi")
     touch = st.checkbox("Grafikte dokunarak yakınlaştırma", value=False)
+    with st.expander("💰 Değerleme varsayımları"):
+        st.caption("Aralık 2026: 10 yıllık tahvil ~%35-38, politika faizi %36, 24 ay sonrası enflasyon beklentisi ~%18 (TCMB anketi).")
+        VP = dict(rf=st.number_input("Risksiz faiz % (10Y tahvil)", 5.0, 80.0, 36.0, 0.5), erp=st.number_input("Hisse risk primi %", 1.0, 20.0, 7.0, 0.5),
+                  gt=st.number_input("Uzun vade nominal büyüme %", 5.0, 40.0, 18.0, 0.5), mos=st.number_input("İstenen güvenlik marjı %", 0.0, 60.0, 25.0, 5.0))
 
 CFG = {"displayModeBar": False, "scrollZoom": False} if touch else {"staticPlot": True, "displayModeBar": False}
 
@@ -53,13 +60,23 @@ if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", h
 for c in QC:
     if c not in S: S[c] = np.nan
 for c in ["Kalite", "Nakit"]: S[c] = S[c].fillna("Veri yok")
+for c in ["EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"]:
+    if c not in S: S[c] = np.nan
+@st.cache_data(ttl=1800)
+def get_patterns(): return PTN.scan_all()
+PT = get_patterns(); PS = PTN.summary(PT)
+V = VAL.compute_all(S, VP)
+S = S.merge(V.drop(columns=["Yontemler", "Notlar", "BuyumeVars"]), on="Sembol", how="left"); S = VAL.decide(S, PS)
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
-tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı"])
+tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı", "📐 Formasyonlar", "💰 Makul Değer", "🧠 Karar Motoru", "⭐ Takip"])
 
 with tabs[0]:
-    st.subheader(f"Veri tarihi: {S.Tarih.max()}")
+    st.subheader(f"Veri tarihi: {S.Tarih.max()} · {len(S)} hisse")
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("EMA200 üstü hisse", f"%{S.EMA200ustu.mean()*100:.0f}")
+    a2.metric("Ortalama RSI", f"{S.RSI.mean():.0f}"); a3.metric("Güçlü aday sayısı", int((S.Karar == "Güçlü aday").sum())); a4.metric("Ortalama günlük değişim", f"%{S.Gunluk.mean():.2f}")
     with st.expander("🎛️ Filtreler", expanded=True):
         a, b = st.columns(2)
         sg = a.multiselect("Sinyal", ["Güçlü aday", "İzle", "Nötr", "Riskli", "Aşırı ısınmış"], default=[])
@@ -67,9 +84,10 @@ with tabs[0]:
         skor = st.slider("Skor aralığı", 0, 100, (0, 100)); rs = st.slider("RSI aralığı", 0, 100, (0, 100))
         c1, c2, c3 = st.columns(3)
         e200 = c1.checkbox("Fiyat EMA200 üstünde"); hac = c2.checkbox("Hacim ortalamanın üstünde"); zr = c3.checkbox("52h zirveye %10 içinde")
+        mh = st.slider("En az günlük işlem hacmi (milyon TL)", 0, 500, 5)
         g1 = st.slider("1 aylık getiri (%)", -50, 100, (-50, 100)); oy = st.slider("En az AL oyu (7 göstergeden)", 0, 7, 0)
         order = st.selectbox("Sırala", ["Skor", "Gunluk", "G1A", "G3A", "RSI", "SektorZ", "HacimOran", "OyAL"])
-    v = S[(S.Skor.between(*skor)) & (S.RSI.between(*rs)) & (S.G1A.fillna(0).between(*g1)) & (S.OyAL >= oy)]
+    v = S[(S.Skor.between(*skor)) & (S.RSI.between(*rs)) & (S.G1A.fillna(0).between(*g1)) & (S.OyAL >= oy) & (S.IslemHacmi >= mh)]
     if sg: v = v[v.Sinyal.isin(sg)]
     if sk: v = v[v.Sektor.isin(sk)]
     if e200: v = v[v.EMA200ustu]
@@ -83,6 +101,10 @@ with tabs[1]:
     s = st.selectbox("Hisse", S.Sembol, key="d"); r = S[S.Sembol == s].iloc[0]; f = E.get_fund(s)
     a, b, c3, d4, e5 = st.columns(5); a.metric("Fiyat", r.Fiyat, f"{r.Gunluk}%"); b.metric("Skor", r.Skor); c3.metric("Sinyal", r.Sinyal)
     d4.metric("Sektör z", r.SektorZ); e5.metric("AL/SAT oyu", f"{r.OyAL}/{r.OySAT}")
+    if r.Kalite == "Veri yok" and st.button("🧬 Bu hissenin temel ve bilanço verisini çek"):
+        with st.spinner("Veri alınıyor..."):
+            E.update_fund([s], force=True); K.update_quality([s])
+        st.cache_data.clear(); st.rerun()
     o1, o2 = st.columns(2)
     per = o1.selectbox("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl"], index=1)
     ind = o2.multiselect("Göstergeler", ["EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Al-Sat işaretleri", "RSI", "MACD", "Hacim"],
@@ -206,3 +228,49 @@ with tabs[8]:
     if kq: t = t[t.Kalite.isin(kq)]
     st.write(f"**{len(t)}** sonuç")
     st.dataframe(t.sort_values("Skor", ascending=False)[["Sembol", "Sektor", "Fiyat", "Skor", "Sinyal", "Kalite", "Nakit", "RSI", "G1A", "SektorZ"]], hide_index=True, use_container_width=True)
+
+with tabs[9]:
+    st.subheader("Formasyon Tarayıcı")
+    st.caption("Kural tabanlı geometrik tespit: yaklaşıktır, kesin değildir. Hedef ve iptal seviyeleri referanstır.")
+    c1, c2, c3 = st.columns(3)
+    fm = c1.multiselect("Formasyon", sorted(PT.Formasyon.unique()) if len(PT) else []); yn = c2.multiselect("Yön", ["Yükseliş", "Düşüş", "Nötr"], default=["Yükseliş"])
+    du = c3.multiselect("Durum", ["Kırılım", "Kırılıma yakın", "Oluşuyor"], default=["Kırılım", "Kırılıma yakın"])
+    g1, g2 = st.columns(2); mg = g1.slider("En az güven", 0, 95, 55); mh2 = g2.slider("En az işlem hacmi (milyon TL)", 0, 500, 5, key="mh2")
+    T = PT.merge(S[["Sembol", "Sektor", "Skor", "Sinyal", "IslemHacmi", "Karar"]], on="Sembol", how="left") if len(PT) else PT
+    if len(T):
+        if fm: T = T[T.Formasyon.isin(fm)]
+        if yn: T = T[T.Yon.isin(yn)]
+        if du: T = T[T.Durum.isin(du)]
+        T = T[(T.Guven >= mg) & (T.IslemHacmi >= mh2)].sort_values("Guven", ascending=False)
+        st.write(f"**{len(T)}** formasyon")
+        st.dataframe(T[["Sembol", "Sektor", "Formasyon", "Yon", "Durum", "Guven", "Fiyat", "Seviye", "Hedef", "Iptal", "Skor", "Karar"]], hide_index=True, use_container_width=True)
+        st.dataframe(PT.groupby(["Formasyon", "Yon"]).size().rename("Adet").reset_index().sort_values("Adet", ascending=False), hide_index=True, use_container_width=True)
+    else: st.info("Formasyon bulunamadı veya veri yok.")
+
+with tabs[10]:
+    st.subheader("Makul Değer Listesi")
+    st.caption("DCF, PD/DD-ROE, sektör F/K ve Graham yöntemlerinin ağırlıklı ortalaması. Varsayımlar sol menüde. Enflasyon muhasebesi sonuçları bozabilir.")
+    d1, d2 = st.columns(2); et = d1.multiselect("Değer etiketi", ["Ucuz", "Makul", "Pahalı"], default=["Ucuz"]); gv = d2.multiselect("Güven", ["Yüksek", "Orta", "Düşük"], default=["Yüksek", "Orta"])
+    ms = st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="mh3")
+    m = S[S.DegerEtiket.isin(et) & S.DegerGuven.isin(gv) & (S.IslemHacmi >= ms)].sort_values("GuvenlikMarji", ascending=False)
+    st.write(f"**{len(m)}** hisse")
+    st.dataframe(m[["Sembol", "Sektor", "Fiyat", "MakulDeger", "Hedef12A", "GuvenlikMarji", "DegerEtiket", "DegerGuven", "YontemSay", "Kalite", "Nakit", "Skor"]], hide_index=True, use_container_width=True)
+
+with tabs[11]:
+    st.subheader("Karar Motoru")
+    st.caption("Karar puanı = teknik skor %35 + kalite %20 + değerleme %20 + nakit riski %15 + formasyon %10. Verisi olmayan bileşen hesaba katılmaz; 'Veri güveni' ne kadarının gerçek veriye dayandığını gösterir.")
+    e1, e2 = st.columns(2); kr = e1.multiselect("Karar", ["Güçlü aday", "İzlemeye değer", "Nötr", "Zayıf / kaçın"], default=["Güçlü aday"]); vg = e2.slider("En az veri güveni %", 0, 100, 60)
+    mk = st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="mh4")
+    K2 = S[S.Karar.isin(kr) & (S.VeriGuveni >= vg) & (S.IslemHacmi >= mk)].sort_values("KararPuan", ascending=False)
+    st.write(f"**{len(K2)}** hisse")
+    st.dataframe(K2[["Sembol", "Sektor", "Fiyat", "KararPuan", "Karar", "VeriGuveni", "Skor", "Kalite", "Nakit", "GuvenlikMarji", "PatPuan"]], hide_index=True, use_container_width=True)
+
+with tabs[12]:
+    st.subheader("Takip listesi")
+    con = E.db(); con.execute("CREATE TABLE IF NOT EXISTS watch(symbol TEXT PRIMARY KEY)")
+    cur = [x[0] for x in con.execute("SELECT symbol FROM watch").fetchall()]
+    sel = st.multiselect("Takip ettiğin hisseler", list(S.Sembol), default=[x for x in cur if x in set(S.Sembol)])
+    if st.button("Kaydet", key="wsave"):
+        con.execute("DELETE FROM watch"); con.executemany("INSERT INTO watch VALUES(?)", [(x,) for x in sel]); con.commit(); st.success("Kaydedildi")
+    con.close()
+    if sel: st.dataframe(S[S.Sembol.isin(sel)][["Sembol", "Fiyat", "Gunluk", "Skor", "Sinyal", "Karar", "KararPuan", "MakulDeger", "GuvenlikMarji", "RSI", "Destek", "Direnc"]], hide_index=True, use_container_width=True)
