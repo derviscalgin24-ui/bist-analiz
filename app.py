@@ -83,6 +83,11 @@ def get_patterns(): return PTN.scan_all()
 PT = get_patterns(); PS = PTN.summary(PT)
 V = VAL.compute_all(S, VP)
 S = S.merge(V.drop(columns=["Yontemler", "Notlar", "BuyumeVars"]), on="Sembol", how="left"); S = VAL.decide(S, PS)
+for c in ["KararPuan", "VeriGuveni", "PatPuan", "IslemHacmi", "GuvenlikMarji"]:
+    S[c] = pd.to_numeric(S[c], errors="coerce")
+S["KararPuan"] = S["KararPuan"].fillna(S["Skor"])
+S["VeriGuveni"] = S["VeriGuveni"].fillna(35.0)
+S["Karar"] = np.select([S.KararPuan >= 70, S.KararPuan >= 58, S.KararPuan >= 45], ["Güçlü aday", "İzlemeye değer", "Nötr"], "Zayıf / kaçın")
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
@@ -103,7 +108,7 @@ with tabs[0]:
         mh = st.slider("En az günlük işlem hacmi (milyon TL)", 0, 500, 5)
         g1 = st.slider("1 aylık getiri (%)", -50, 100, (-50, 100)); oy = st.slider("En az AL oyu (7 göstergeden)", 0, 7, 0)
         order = st.selectbox("Sırala", ["Skor", "Gunluk", "G1A", "G3A", "RSI", "SektorZ", "HacimOran", "OyAL"])
-    v = S[(S.Skor.between(*skor)) & (S.RSI.between(*rs)) & (S.G1A.fillna(0).between(*g1)) & (S.OyAL >= oy) & (S.IslemHacmi >= mh)]
+    v = S[(S.Skor.between(*skor)) & (S.RSI.between(*rs)) & (S.G1A.fillna(0).between(*g1)) & (S.OyAL >= oy) & (S.IslemHacmi.fillna(0) >= mh)]
     if sg: v = v[v.Sinyal.isin(sg)]
     if sk: v = v[v.Sektor.isin(sk)]
     if e200: v = v[v.EMA200ustu]
@@ -257,7 +262,7 @@ with tabs[9]:
         if fm: T = T[T.Formasyon.isin(fm)]
         if yn: T = T[T.Yon.isin(yn)]
         if du: T = T[T.Durum.isin(du)]
-        T = T[(T.Guven >= mg) & (T.IslemHacmi >= mh2)].sort_values("Guven", ascending=False)
+        T = T[(T.Guven >= mg) & (T.IslemHacmi.fillna(0) >= mh2)].sort_values("Guven", ascending=False)
         st.write(f"**{len(T)}** formasyon")
         st.dataframe(T[["Sembol", "Sektor", "Formasyon", "Yon", "Durum", "Guven", "Fiyat", "Seviye", "Hedef", "Iptal", "Skor", "Karar"]], hide_index=True, use_container_width=True)
         st.dataframe(PT.groupby(["Formasyon", "Yon"]).size().rename("Adet").reset_index().sort_values("Adet", ascending=False), hide_index=True, use_container_width=True)
@@ -268,16 +273,17 @@ with tabs[10]:
     st.caption("DCF, PD/DD-ROE, sektör F/K ve Graham yöntemlerinin ağırlıklı ortalaması. Varsayımlar sol menüde. Enflasyon muhasebesi sonuçları bozabilir.")
     d1, d2 = st.columns(2); et = d1.multiselect("Değer etiketi", ["Ucuz", "Makul", "Pahalı"], default=["Ucuz"]); gv = d2.multiselect("Güven", ["Yüksek", "Orta", "Düşük"], default=["Yüksek", "Orta"])
     ms = st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="mh3")
-    m = S[S.DegerEtiket.isin(et) & S.DegerGuven.isin(gv) & (S.IslemHacmi >= ms)].sort_values("GuvenlikMarji", ascending=False)
+    m = S[S.DegerEtiket.isin(et) & S.DegerGuven.isin(gv) & (S.IslemHacmi.fillna(0) >= ms)].sort_values("GuvenlikMarji", ascending=False)
     st.write(f"**{len(m)}** hisse")
     st.dataframe(m[["Sembol", "Sektor", "Fiyat", "MakulDeger", "Hedef12A", "GuvenlikMarji", "DegerEtiket", "DegerGuven", "YontemSay", "Kalite", "Nakit", "Skor"]], hide_index=True, use_container_width=True)
 
 with tabs[11]:
     st.subheader("Karar Motoru")
     st.caption("Karar puanı = teknik skor %35 + kalite %20 + değerleme %20 + nakit riski %15 + formasyon %10. Verisi olmayan bileşen hesaba katılmaz; 'Veri güveni' ne kadarının gerçek veriye dayandığını gösterir.")
+    st.caption(f"Toplam {len(S)} hisse · karar puanı dağılımı: " + ", ".join(f"{k}: {v}" for k, v in S.Karar.value_counts().items()) + f" · en yüksek puan {S.KararPuan.max():.1f}")
     e1, e2 = st.columns(2); kr = e1.multiselect("Karar", ["Güçlü aday", "İzlemeye değer", "Nötr", "Zayıf / kaçın"], default=["Güçlü aday"]); vg = e2.slider("En az veri güveni %", 0, 100, 60)
     mk = st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="mh4")
-    K2 = S[S.Karar.isin(kr) & (S.VeriGuveni >= vg) & (S.IslemHacmi >= mk)].sort_values("KararPuan", ascending=False)
+    K2 = S[S.Karar.isin(kr) & (S.VeriGuveni >= vg) & (S.IslemHacmi.fillna(0) >= mk)].sort_values("KararPuan", ascending=False)
     st.write(f"**{len(K2)}** hisse")
     st.dataframe(K2[["Sembol", "Sektor", "Fiyat", "KararPuan", "Karar", "VeriGuveni", "Skor", "Kalite", "Nakit", "GuvenlikMarji", "PatPuan"]], hide_index=True, use_container_width=True)
 
