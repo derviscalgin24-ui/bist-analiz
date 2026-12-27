@@ -1,62 +1,122 @@
-import streamlit as st, pandas as pd, plotly.graph_objects as go
+import streamlit as st, pandas as pd, numpy as np, plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import engine as E
 
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
 st.title("📈 BIST Analiz Merkezi")
-st.caption("Gecikmeli gun sonu verisi (Yahoo Finance). Yatirim tavsiyesi degildir; skor olasilik/aday daraltma aracidir.")
+st.caption("Gecikmeli gün sonu verisi (Yahoo Finance). Yatırım tavsiyesi değildir; skorlar aday daraltma aracıdır.")
 E.db().close()
-CFG = {"staticPlot": True, "displayModeBar": False}
+
+if "auto" not in st.session_state:
+    st.session_state.auto = True
+    if E.needs_update(3):
+        bar = st.progress(0.0, "Veriler güncelleniyor (ilk açılışta 3-6 dk sürebilir)...")
+        E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
+        E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
+        bar.empty(); st.cache_data.clear()
 
 with st.sidebar:
     st.header("Veri")
-    if st.button("🔄 Verileri guncelle (2-5 dk)"):
+    lu = E.last_update()
+    st.caption("Son güncelleme: " + (pd.Timestamp(lu, unit="s", tz="UTC").tz_convert("Europe/Istanbul").strftime("%d.%m.%Y %H:%M") if lu else "yok"))
+    st.caption("Uygulama açıldığında veri 3 saatten eskiyse otomatik yenilenir.")
+    if st.button("🔄 Şimdi güncelle"):
         bar = st.progress(0.0, "Fiyatlar")
         n = E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
         E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
-        st.cache_data.clear(); st.success(f"{n} hisse guncellendi")
-    with st.expander("Telegram bildirimi (istege bagli)"):
-        c = E.load_cfg()
-        tk = st.text_input("Bot token", c.get("telegram_token", ""), type="password")
-        ci = st.text_input("Chat ID", c.get("telegram_chat_id", ""))
+        st.cache_data.clear(); st.success(f"{n} hisse güncellendi")
+    with st.expander("Telegram bildirimi (isteğe bağlı)"):
+        c = E.load_cfg(); tk = st.text_input("Bot token", c.get("telegram_token", ""), type="password"); ci = st.text_input("Chat ID", c.get("telegram_chat_id", ""))
         if st.button("Kaydet"): E.save_cfg({"telegram_token": tk, "telegram_chat_id": ci}); st.success("Kaydedildi")
+    touch = st.checkbox("Grafikte dokunarak yakınlaştırma", value=False)
 
-@st.cache_data(ttl=3600)
+CFG = {"displayModeBar": False, "scrollZoom": False} if touch else {"staticPlot": True, "displayModeBar": False}
+
+@st.cache_data(ttl=1800)
 def get_scores(): return E.all_scores()
 S = get_scores()
 if S.empty:
-    st.warning("Henuz veri yok. Soldaki menuden 'Verileri guncelle' butonuna bas (ilk seferde birkac dakika surer)."); st.stop()
+    st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
-tabs = st.tabs(["🔎 Tarama", "📊 Hisse Detay", "⚖️ Karsilastirma", "🏭 Sektor", "💼 Portfoy", "🔔 Alarm"])
+tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm"])
 
 with tabs[0]:
     st.subheader(f"Veri tarihi: {S.Tarih.max()}")
-    f = st.multiselect("Sinyal filtresi", sorted(S.Sinyal.unique()), default=["Guclu aday", "Izle"])
-    view = S[S.Sinyal.isin(f)] if f else S
-    st.dataframe(view.sort_values("Skor", ascending=False)[["Sembol", "Ad", "Sektor", "Fiyat", "Gunluk", "Skor", "Sinyal", "Trend", "Momentum", "Yapi", "Likidite", "Temel", "RSI", "ADX", "SektorZ"]], use_container_width=True, hide_index=True)
-    if not S.TemelVeri.all(): st.info("Bazi hisselerde temel veri bulunamadi; temel puan notr (15/30) alindi.")
+    with st.expander("🎛️ Filtreler", expanded=True):
+        a, b = st.columns(2)
+        sg = a.multiselect("Sinyal", ["Güçlü aday", "İzle", "Nötr", "Riskli", "Aşırı ısınmış"], default=[])
+        sk = b.multiselect("Sektör", sorted(S.Sektor.unique()), default=[])
+        skor = st.slider("Skor aralığı", 0, 100, (0, 100)); rs = st.slider("RSI aralığı", 0, 100, (0, 100))
+        c1, c2, c3 = st.columns(3)
+        e200 = c1.checkbox("Fiyat EMA200 üstünde"); hac = c2.checkbox("Hacim ortalamanın üstünde"); zr = c3.checkbox("52h zirveye %10 içinde")
+        g1 = st.slider("1 aylık getiri (%)", -50, 100, (-50, 100)); oy = st.slider("En az AL oyu (7 göstergeden)", 0, 7, 0)
+        order = st.selectbox("Sırala", ["Skor", "Gunluk", "G1A", "G3A", "RSI", "SektorZ", "HacimOran", "OyAL"])
+    v = S[(S.Skor.between(*skor)) & (S.RSI.between(*rs)) & (S.G1A.fillna(0).between(*g1)) & (S.OyAL >= oy)]
+    if sg: v = v[v.Sinyal.isin(sg)]
+    if sk: v = v[v.Sektor.isin(sk)]
+    if e200: v = v[v.EMA200ustu]
+    if hac: v = v[v.HacimOran > 1]
+    if zr: v = v[v.Zirve52 >= -10]
+    st.write(f"**{len(v)}** hisse listeleniyor")
+    cols = ["Sembol", "Sektor", "Fiyat", "Gunluk", "Skor", "Sinyal", "OyAL", "OySAT", "RSI", "G1H", "G1A", "G3A", "Zirve52", "HacimOran", "Destek", "Direnc", "SektorZ"]
+    st.dataframe(v.sort_values(order, ascending=False)[cols], use_container_width=True, hide_index=True)
 
 with tabs[1]:
-    s = st.selectbox("Hisse", S.Sembol, key="d"); r = S[S.Sembol == s].iloc[0]
-    a, b, c3, d4 = st.columns(4); a.metric("Fiyat", r.Fiyat, f"{r.Gunluk}%"); b.metric("Saglik skoru", r.Skor); c3.metric("Sinyal", r.Sinyal); d4.metric("Sektore gore z", r.SektorZ)
-    d = E.indicators(E.prices(s)).tail(180)
-    fig = go.Figure(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, name="Fiyat"))
-    for k in ["ema20", "ema50", "ema200"]: fig.add_scatter(x=d.index, y=d[k], name=k.upper(), mode="lines")
-    fig.update_layout(height=520, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0)); st.plotly_chart(fig.update_layout(dragmode=False), use_container_width=True, config=CFG)
-    st.bar_chart(pd.Series({"Trend/25": r.Trend, "Momentum/20": r.Momentum, "Yapi/15": r.Yapi, "Likidite/10": r.Likidite, "Temel/30": r.Temel}))
-    atr = d.atr.iloc[-1]; st.write(f"**Risk referansi:** ATR={atr:.2f}. 2xATR stop seviyesi: {r.Fiyat - 2*atr:.2f} | Hedef (2R): {r.Fiyat + 4*atr:.2f}")
+    s = st.selectbox("Hisse", S.Sembol, key="d"); r = S[S.Sembol == s].iloc[0]; f = E.get_fund(s)
+    a, b, c3, d4, e5 = st.columns(5); a.metric("Fiyat", r.Fiyat, f"{r.Gunluk}%"); b.metric("Skor", r.Skor); c3.metric("Sinyal", r.Sinyal)
+    d4.metric("Sektör z", r.SektorZ); e5.metric("AL/SAT oyu", f"{r.OyAL}/{r.OySAT}")
+    o1, o2 = st.columns(2)
+    per = o1.selectbox("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl"], index=1)
+    ind = o2.multiselect("Göstergeler", ["EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Al-Sat işaretleri", "RSI", "MACD", "Hacim"],
+                         default=["EMA 20", "EMA 50", "Destek/Direnç", "Al-Sat işaretleri", "RSI"])
+    full = E.indicators(E.prices(s)); n = {"3 ay": 63, "6 ay": 126, "1 yıl": 250, "2 yıl": 500}[per]; d = full.tail(n)
+    sub = [k for k in ["RSI", "MACD", "Hacim"] if k in ind]; rows = 1 + len(sub)
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.55] + [0.45 / len(sub)] * len(sub) if sub else [1])
+    fig.add_trace(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, name="Fiyat"), row=1, col=1)
+    for nm, k, col in [("EMA 20", "ema20", "#ffb300"), ("EMA 50", "ema50", "#42a5f5"), ("EMA 200", "ema200", "#ef5350")]:
+        if nm in ind: fig.add_scatter(x=d.index, y=d[k], name=nm, mode="lines", line=dict(color=col, width=1.5), row=1, col=1)
+    if "Bollinger" in ind:
+        for k in ["bb_up", "bb_lo"]: fig.add_scatter(x=d.index, y=d[k], name=k, mode="lines", line=dict(color="#9e9e9e", width=1, dash="dot"), showlegend=False, row=1, col=1)
+    if "Destek/Direnç" in ind:
+        sup, res = E.sr(full)
+        for p, t in sup: fig.add_hline(y=p, line=dict(color="#4caf50", dash="dash", width=1), annotation_text=f"D {p:.2f}", annotation_position="left", row=1, col=1)
+        for p, t in res: fig.add_hline(y=p, line=dict(color="#ef5350", dash="dash", width=1), annotation_text=f"R {p:.2f}", annotation_position="left", row=1, col=1)
+    if "Al-Sat işaretleri" in ind:
+        by, sl = E.signals(full); by, sl = by.loc[d.index], sl.loc[d.index]
+        fig.add_scatter(x=d.index[by], y=d.low[by] * 0.985, mode="markers", name="AL", marker=dict(symbol="triangle-up", size=11, color="#00e676"), row=1, col=1)
+        fig.add_scatter(x=d.index[sl], y=d.high[sl] * 1.015, mode="markers", name="SAT", marker=dict(symbol="triangle-down", size=11, color="#ff1744"), row=1, col=1)
+    for i, k in enumerate(sub, start=2):
+        if k == "RSI":
+            fig.add_scatter(x=d.index, y=d.rsi, name="RSI", line=dict(color="#ab47bc"), row=i, col=1)
+            fig.add_hline(y=70, line=dict(color="#ef5350", dash="dot", width=1), row=i, col=1); fig.add_hline(y=30, line=dict(color="#4caf50", dash="dot", width=1), row=i, col=1)
+        if k == "MACD":
+            fig.add_bar(x=d.index, y=d.mhist, name="Hist", marker_color=np.where(d.mhist >= 0, "#26a69a", "#ef5350"), row=i, col=1)
+            fig.add_scatter(x=d.index, y=d.macd, name="MACD", line=dict(color="#42a5f5"), row=i, col=1); fig.add_scatter(x=d.index, y=d.msig, name="Sinyal", line=dict(color="#ffb300"), row=i, col=1)
+        if k == "Hacim": fig.add_bar(x=d.index, y=d.volume, name="Hacim", marker_color="#78909c", row=i, col=1)
+    fig.update_layout(height=420 + 170 * len(sub), xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h"), dragmode=False if not touch else "pan")
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    st.plotly_chart(fig, use_container_width=True, config=CFG)
+    st.markdown("#### Gösterge oylaması")
+    st.dataframe(pd.DataFrame(E.votes(full), columns=["Gösterge", "Eğilim"]), hide_index=True, use_container_width=True)
+    st.markdown("#### Detaylı analiz yorumu")
+    for h, t in E.narrative(s, r.to_dict(), full, f): st.markdown(f"**{h}**  \n{t}")
+    st.bar_chart(pd.Series({"Trend/25": r.Trend, "Momentum/20": r.Momentum, "Yapı/15": r.Yapi, "Likidite/10": r.Likidite, "Temel/30": r.Temel}))
 
 with tabs[2]:
-    pick = st.multiselect("Hisseler (2-5)", S.Sembol, default=list(S.sort_values("Skor", ascending=False).Sembol[:2]))
+    pick = st.multiselect("Hisseler (2-5)", S.Sembol, default=list(S.sort_values("Skor", ascending=False).Sembol[:2]), max_selections=5)
     if pick:
         fig = go.Figure()
         for s in pick:
             d = E.prices(s).close.tail(250); fig.add_scatter(x=d.index, y=d / d.iloc[0] * 100, name=s)
-        fig.update_layout(title="Son 1 yil (100 bazli)", height=420); st.plotly_chart(fig.update_layout(dragmode=False), use_container_width=True, config=CFG)
-        st.dataframe(S[S.Sembol.isin(pick)].set_index("Sembol")[["Skor", "Trend", "Momentum", "Yapi", "Likidite", "Temel", "RSI", "SektorZ", "Sinyal"]].T, use_container_width=True)
+        fig.update_layout(title="Son 1 yıl (100 bazlı)", height=420, dragmode=False); st.plotly_chart(fig, use_container_width=True, config=CFG)
+        st.dataframe(S[S.Sembol.isin(pick)].set_index("Sembol")[["Sektor", "Skor", "Trend", "Momentum", "Yapi", "Likidite", "Temel", "RSI", "G1A", "G3A", "G1Y", "Zirve52", "SektorZ", "Sinyal"]].T, use_container_width=True)
 
 with tabs[3]:
-    g = S.groupby("Sektor").agg(Hisse=("Sembol", "count"), OrtSkor=("Skor", "mean"), OrtRSI=("RSI", "mean"), OrtGunluk=("Gunluk", "mean")).round(1).sort_values("OrtSkor", ascending=False)
+    g = S.groupby("Sektor").agg(Hisse=("Sembol", "count"), OrtSkor=("Skor", "mean"), OrtRSI=("RSI", "mean"), G1H=("G1H", "mean"), G1A=("G1A", "mean"), G3A=("G3A", "mean"), GucluAday=("Sinyal", lambda x: (x == "Güçlü aday").sum())).round(1).sort_values("OrtSkor", ascending=False)
     st.dataframe(g, use_container_width=True); st.bar_chart(g.OrtSkor)
+    sec = st.selectbox("Sektör detayı", g.index); q = S[S.Sektor == sec]
+    st.dataframe(q.sort_values("Skor", ascending=False)[["Sembol", "Fiyat", "Gunluk", "Skor", "Sinyal", "RSI", "G1A", "SektorZ"]], hide_index=True, use_container_width=True)
+    st.write(f"**{sec}** ortalama skor {q.Skor.mean():.1f}; en güçlü: {q.sort_values('Skor').Sembol.iloc[-1]}, en zayıf: {q.sort_values('Skor').Sembol.iloc[0]}.")
 
 with tabs[4]:
     con = E.db()
@@ -65,24 +125,26 @@ with tabs[4]:
         if st.form_submit_button("Ekle"): con.execute("INSERT INTO portfolio(symbol,qty,cost) VALUES(?,?,?)", (sy, q, co)); con.commit()
     p = pd.read_sql("SELECT * FROM portfolio", con)
     if len(p):
-        p = p.merge(S[["Sembol", "Fiyat", "Skor", "Sinyal", "Sektor"]], left_on="symbol", right_on="Sembol")
+        p = p.merge(S[["Sembol", "Fiyat", "Skor", "Sinyal", "Sektor", "Destek"]], left_on="symbol", right_on="Sembol")
         p["Deger"] = p.qty * p.Fiyat; p["KarZarar"] = p.qty * (p.Fiyat - p.cost); p["KZ%"] = (p.Fiyat / p.cost - 1) * 100; p["Agirlik%"] = p.Deger / p.Deger.sum() * 100
-        st.dataframe(p[["id", "symbol", "qty", "cost", "Fiyat", "Deger", "KarZarar", "KZ%", "Agirlik%", "Skor", "Sinyal"]].round(2), hide_index=True, use_container_width=True)
-        st.metric("Toplam deger", f"{p.Deger.sum():,.0f} TL", f"{p.KarZarar.sum():,.0f} TL")
+        st.dataframe(p[["id", "symbol", "qty", "cost", "Fiyat", "Deger", "KarZarar", "KZ%", "Agirlik%", "Skor", "Sinyal", "Destek"]].round(2), hide_index=True, use_container_width=True)
+        a, b, c3 = st.columns(3); a.metric("Toplam değer", f"{p.Deger.sum():,.0f} TL", f"{p.KarZarar.sum():,.0f} TL"); b.metric("Ağırlıklı skor", f"{(p.Skor * p.Deger).sum() / p.Deger.sum():.1f}")
+        c3.metric("En büyük pozisyon", f"%{p['Agirlik%'].max():.0f}")
+        for _, x in p[p.Sinyal.isin(["Riskli", "Aşırı ısınmış"])].iterrows(): st.warning(f"{x.symbol}: sinyal '{x.Sinyal}'. Yakın destek: {x.Destek}")
         st.bar_chart(p.groupby("Sektor").Deger.sum())
-        rid = st.number_input("Silinecek kayit id", 0, step=1)
+        rid = st.number_input("Silinecek kayıt id", 0, step=1)
         if st.button("Sil"): con.execute("DELETE FROM portfolio WHERE id=?", (rid,)); con.commit(); st.rerun()
     con.close()
 
 with tabs[5]:
     con = E.db()
     with st.form("al"):
-        c1, c2, c3 = st.columns(3); sy = c1.selectbox("Hisse", S.Sembol, key="al"); kd = c2.selectbox("Kosul", ["Fiyat ustu", "Fiyat alti", "Skor ustu", "Skor alti", "RSI ustu", "RSI alti"]); v = c3.number_input("Deger", 0.0)
+        c1, c2, c3 = st.columns(3); sy = c1.selectbox("Hisse", S.Sembol, key="al"); kd = c2.selectbox("Koşul", ["Fiyat ustu", "Fiyat alti", "Skor ustu", "Skor alti", "RSI ustu", "RSI alti"]); v = c3.number_input("Değer", 0.0)
         if st.form_submit_button("Alarm kur"): con.execute("INSERT INTO alerts(symbol,kind,value) VALUES(?,?,?)", (sy, kd, v)); con.commit()
     hits = E.check_alerts(S)
     for h in hits: st.warning("🔔 " + h)
     if not hits: st.success("Tetiklenen alarm yok")
     st.dataframe(pd.read_sql("SELECT id,symbol,kind,value FROM alerts WHERE active=1", con), hide_index=True)
     rid = st.number_input("Silinecek alarm id", 0, step=1, key="ra")
-    if st.button("Alarmi sil"): con.execute("DELETE FROM alerts WHERE id=?", (rid,)); con.commit(); st.rerun()
+    if st.button("Alarmı sil"): con.execute("DELETE FROM alerts WHERE id=?", (rid,)); con.commit(); st.rerun()
     con.close()
