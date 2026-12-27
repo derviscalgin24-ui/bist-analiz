@@ -64,6 +64,10 @@ CFG = {"displayModeBar": False, "scrollZoom": False} if touch else {"staticPlot"
 @st.cache_data(ttl=1800)
 def get_scores(): return E.all_scores()
 S = get_scores()
+if len(S) and "IslemHacmi" not in S.columns:
+    st.cache_data.clear(); S = E.all_scores()
+    if "IslemHacmi" not in S.columns:
+        S["IslemHacmi"] = 1e9; st.warning("engine.py dosyası eski sürüm görünüyor. Güncel engine.py'yi GitHub'a yükle.")
 @st.cache_data(ttl=1800)
 def get_quality(): return K.load_all()
 Q = get_quality()
