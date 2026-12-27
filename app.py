@@ -1,6 +1,7 @@
 import streamlit as st, pandas as pd, numpy as np, plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import engine as E
+import kalite as K
 
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
 st.title("📈 BIST Analiz Merkezi")
@@ -15,6 +16,12 @@ if "auto" not in st.session_state:
         E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
         bar.empty(); st.cache_data.clear()
 
+if "qauto" not in st.session_state:
+    st.session_state.qauto = True
+    if K.needs_update(7):
+        bar = st.progress(0.0, "Kalite ve nakit verileri alınıyor (3-6 dk)...")
+        K.update_quality(progress=lambda p, s: bar.progress(p, f"Bilanço: {s}")); bar.empty(); st.cache_data.clear()
+
 with st.sidebar:
     st.header("Veri")
     lu = E.last_update()
@@ -25,6 +32,9 @@ with st.sidebar:
         n = E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
         E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
         st.cache_data.clear(); st.success(f"{n} hisse güncellendi")
+    if st.button("🧬 Kalite verisini güncelle"):
+        bar = st.progress(0.0, "Bilançolar")
+        K.update_quality(progress=lambda p, s: bar.progress(p, f"Bilanço: {s}")); st.cache_data.clear(); st.success("Kalite verisi güncellendi")
     with st.expander("Telegram bildirimi (isteğe bağlı)"):
         c = E.load_cfg(); tk = st.text_input("Bot token", c.get("telegram_token", ""), type="password"); ci = st.text_input("Chat ID", c.get("telegram_chat_id", ""))
         if st.button("Kaydet"): E.save_cfg({"telegram_token": tk, "telegram_chat_id": ci}); st.success("Kaydedildi")
@@ -35,10 +45,18 @@ CFG = {"displayModeBar": False, "scrollZoom": False} if touch else {"staticPlot"
 @st.cache_data(ttl=1800)
 def get_scores(): return E.all_scores()
 S = get_scores()
+@st.cache_data(ttl=1800)
+def get_quality(): return K.load_all()
+Q = get_quality()
+QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume"]
+if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
+for c in QC:
+    if c not in S: S[c] = np.nan
+for c in ["Kalite", "Nakit"]: S[c] = S[c].fillna("Veri yok")
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
-tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm"])
+tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı"])
 
 with tabs[0]:
     st.subheader(f"Veri tarihi: {S.Tarih.max()}")
@@ -99,7 +117,17 @@ with tabs[1]:
     st.markdown("#### Gösterge oylaması")
     st.dataframe(pd.DataFrame(E.votes(full), columns=["Gösterge", "Eğilim"]), hide_index=True, use_container_width=True)
     st.markdown("#### Detaylı analiz yorumu")
-    for h, t in E.narrative(s, r.to_dict(), full, f): st.markdown(f"**{h}**  \n{t}")
+    st.markdown("#### 📝 AI Analiz Raporu")
+    nar = E.narrative(s, r.to_dict(), full, f)
+    for h, t in nar[:-1]: st.markdown(f"**{h}**  \n{t}")
+    st.markdown(f"**Kalite ve nakit riski**  \n{K.quality_text(s, r)}")
+    if r.Nakit == "Kırmızı": st.error(f"🔴 Nakit riski: {r.NakitNeden}")
+    elif r.Nakit == "Sarı": st.warning(f"🟡 Nakit riski: {r.NakitNeden}")
+    elif r.Nakit == "Yeşil": st.success("🟢 Nakit akışı temiz.")
+    st.caption(nar[-1][1])
+    rows, kaz, kis, kay = K.why_score(r, full)
+    st.markdown(f"#### ❓ Neden bu skor? ({r.Skor}/100)")
+    st.markdown("**Puan kazandıran:** " + ("; ".join(kaz) or "yok")); st.markdown("**Kısmen puan alan:** " + ("; ".join(kis) or "yok")); st.markdown("**Puan alamayan:** " + ("; ".join(kay) or "yok"))
     st.bar_chart(pd.Series({"Trend/25": r.Trend, "Momentum/20": r.Momentum, "Yapı/15": r.Yapi, "Likidite/10": r.Likidite, "Temel/30": r.Temel}))
 
 with tabs[2]:
@@ -148,3 +176,33 @@ with tabs[5]:
     rid = st.number_input("Silinecek alarm id", 0, step=1, key="ra")
     if st.button("Alarmı sil"): con.execute("DELETE FROM alerts WHERE id=?", (rid,)); con.commit(); st.rerun()
     con.close()
+
+with tabs[6]:
+    st.subheader("Kalite Matrisi: Altman + Piotroski + Beneish")
+    st.caption("Altman Z'' iflas riski, Piotroski F (0-9) mali güç, Beneish M manipülasyon riski. Bankalar ve aracı kurumlar için uygulanmaz.")
+    kf = st.multiselect("Kalite etiketi", ["Yüksek kalite", "Orta kalite", "Zayıf kalite", "Uygulanamaz (finansal)", "Veri yok"], default=[])
+    m = S if not kf else S[S.Kalite.isin(kf)]
+    st.dataframe(m.sort_values("Piotroski", ascending=False)[["Sembol", "Sektor", "Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "Skor"]], hide_index=True, use_container_width=True)
+    st.caption("Veri yok görünüyorsa sol menüden 'Kalite verisini güncelle'ye bas; Yahoo bazı şirketlerin bilançosunu vermeyebilir.")
+
+with tabs[7]:
+    st.subheader("Fırsat Listesi: ucuz + güçlü büyüme + temiz nakit")
+    c1, c2, c3 = st.columns(3)
+    fkmax = c1.slider("En yüksek F/K", 1, 40, 12); bmin = c2.slider("En düşük gelir büyümesi (%)", 0, 150, 30); pdmax = c3.slider("En yüksek PD/DD", 0.5, 10.0, 3.0)
+    o = S[(S.FK > 0) & (S.FK <= fkmax) & (S.PDDD <= pdmax) & (S.Buyume * 100 >= bmin) & (S.Nakit == "Yeşil")]
+    st.write(f"**{len(o)}** hisse filtreyi geçti")
+    if len(o): st.dataframe(o.sort_values("Skor", ascending=False)[["Sembol", "Sektor", "Fiyat", "Skor", "Sinyal", "FK", "PDDD", "Buyume", "Kalite", "Nakit"]], hide_index=True, use_container_width=True)
+    else: st.info("Filtreyi geçen hisse yok. F/K sınırını artır veya büyüme eşiğini düşür.")
+    st.caption("Türkiye'de enflasyon yüksek olduğundan nominal büyüme tek başına güçlü sayılmaz; eşiği buna göre ayarla.")
+
+with tabs[8]:
+    st.subheader("Gelişmiş Tarayıcı")
+    a1, a2 = st.columns(2)
+    sk2 = a1.multiselect("Sektör", sorted(S.Sektor.unique()), key="sk2"); nk = a2.multiselect("Nakit riski", ["Yeşil", "Sarı", "Kırmızı", "Veri yok", "Uygulanamaz"], default=["Yeşil", "Uygulanamaz"])
+    sc2 = st.slider("Minimum skor", 0, 100, 55, key="sc2"); kq = st.multiselect("Kalite", ["Yüksek kalite", "Orta kalite", "Zayıf kalite"], key="kq")
+    t = S[(S.Skor >= sc2)]
+    if sk2: t = t[t.Sektor.isin(sk2)]
+    if nk: t = t[t.Nakit.isin(nk)]
+    if kq: t = t[t.Kalite.isin(kq)]
+    st.write(f"**{len(t)}** sonuç")
+    st.dataframe(t.sort_values("Skor", ascending=False)[["Sembol", "Sektor", "Fiyat", "Skor", "Sinyal", "Kalite", "Nakit", "RSI", "G1A", "SektorZ"]], hide_index=True, use_container_width=True)
