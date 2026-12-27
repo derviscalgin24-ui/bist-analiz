@@ -2,7 +2,19 @@ import streamlit as st, pandas as pd, numpy as np, plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import engine as E
 import kalite as K
-import valuation as VAL
+import importlib.util, glob, os
+def _load_val():
+    try:
+        import valuation as m; return m
+    except ImportError:
+        pass
+    marker = "def compute" + "_all"
+    for f in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py")):
+        if os.path.basename(f) == "app.py": continue
+        if marker in open(f, encoding="utf-8").read():
+            spec = importlib.util.spec_from_file_location("valuation_mod", f); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+    raise ImportError("Değerleme modülü bulunamadı")
+VAL = _load_val()
 import patterns as PTN
 import kap_veri as KAPV
 
