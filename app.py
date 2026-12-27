@@ -5,6 +5,7 @@ st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="ð
 st.title("ðŸ“ˆ BIST Analiz Merkezi")
 st.caption("Gecikmeli gun sonu verisi (Yahoo Finance). Yatirim tavsiyesi degildir; skor olasilik/aday daraltma aracidir.")
 E.db().close()
+CFG = {"staticPlot": True, "displayModeBar": False}
 
 with st.sidebar:
     st.header("Veri")
@@ -40,7 +41,7 @@ with tabs[1]:
     d = E.indicators(E.prices(s)).tail(180)
     fig = go.Figure(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, name="Fiyat"))
     for k in ["ema20", "ema50", "ema200"]: fig.add_scatter(x=d.index, y=d[k], name=k.upper(), mode="lines")
-    fig.update_layout(height=520, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0)); st.plotly_chart(fig, use_container_width=True)
+    fig.update_layout(height=520, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0)); st.plotly_chart(fig.update_layout(dragmode=False), use_container_width=True, config=CFG)
     st.bar_chart(pd.Series({"Trend/25": r.Trend, "Momentum/20": r.Momentum, "Yapi/15": r.Yapi, "Likidite/10": r.Likidite, "Temel/30": r.Temel}))
     atr = d.atr.iloc[-1]; st.write(f"**Risk referansi:** ATR={atr:.2f}. 2xATR stop seviyesi: {r.Fiyat - 2*atr:.2f} | Hedef (2R): {r.Fiyat + 4*atr:.2f}")
 
@@ -50,7 +51,7 @@ with tabs[2]:
         fig = go.Figure()
         for s in pick:
             d = E.prices(s).close.tail(250); fig.add_scatter(x=d.index, y=d / d.iloc[0] * 100, name=s)
-        fig.update_layout(title="Son 1 yil (100 bazli)", height=420); st.plotly_chart(fig, use_container_width=True)
+        fig.update_layout(title="Son 1 yil (100 bazli)", height=420); st.plotly_chart(fig.update_layout(dragmode=False), use_container_width=True, config=CFG)
         st.dataframe(S[S.Sembol.isin(pick)].set_index("Sembol")[["Skor", "Trend", "Momentum", "Yapi", "Likidite", "Temel", "RSI", "SektorZ", "Sinyal"]].T, use_container_width=True)
 
 with tabs[3]:
