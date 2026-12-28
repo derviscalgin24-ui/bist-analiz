@@ -48,4 +48,24 @@ def motor(S):
         if pd.notna(r.RSI) and r.RSI > 75: neg.append(f"RSI {r.RSI:.0f} aşırı alım")
         return ("+ " + ", ".join(pos) if pos else "") + (" | − " + ", ".join(neg) if neg else "")
     S["Gerekce"] = S.apply(why, axis=1)
+    keys = [S.FK, S.PDDD, S.ROEraw, S.ROIC, S.Buyume, S.KarBuyume, S.Piotroski, S.FDFAVOK, S.NetBorcFAVOK, S.EPS if "EPS" in S else S.FK * np.nan, S.Nakit.where(S.Nakit.isin(["Yeşil", "Sarı", "Kırmızı", "Uygulanamaz"]))]
+    S["VeriKalite"] = (pd.concat([k.notna() for k in keys], axis=1).mean(axis=1) * 100).round(0)
     return S
+
+
+def thesis(r):
+    ok, rk = [], []
+    def f(v): return pd.notna(v)
+    if r.DegerlemeEtiket == "Ucuz": ok.append("Çarpanlar ve adil değer modeline göre iskontolu")
+    if r.DegerlemeEtiket == "Pahalı": rk.append("Çarpanlar pahalı bölgede")
+    if f(r.get("GuvenlikMarji")) and r.GuvenlikMarji > 60: rk.append(f"Adil değer farkı çok büyük (+%{r.GuvenlikMarji:.0f}); model hatası olabilir, rakamları doğrula")
+    if r.Nakit == "Yeşil": ok.append("İşletme nakit akışı pozitif, borç artışı sınırlı")
+    if r.Nakit == "Kırmızı": rk.append("Nakit akışı negatif ve borç artıyor")
+    if f(r.ROIC) and r.ROIC > 0.15: ok.append(f"ROIC yüksek (%{r.ROIC*100:.0f})")
+    if f(r.Buyume) and r.Buyume > 0.4: ok.append(f"Gelir büyümesi güçlü (%{r.Buyume*100:.0f}; enflasyon etkisi var)")
+    if f(r.NetBorcFAVOK) and r.NetBorcFAVOK > 4: rk.append(f"Net borç/FAVÖK yüksek ({r.NetBorcFAVOK:.1f})")
+    if f(r.TeknikPuan) and r.TeknikPuan < 35: rk.append("Teknik görünüm zayıf")
+    if f(r.TeknikPuan) and r.TeknikPuan > 65: ok.append("Teknik görünüm güçlü")
+    if f(r.RSI) and r.RSI > 75: rk.append(f"RSI {r.RSI:.0f}: aşırı alım")
+    stop = r.Fiyat * (1 - 2 * r.ATRyuzde / 100) if f(r.ATRyuzde) and f(r.Fiyat) else np.nan
+    return ok, rk, stop

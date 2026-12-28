@@ -4,6 +4,7 @@ import engine as E
 import yfinance as yf
 import kalite as K
 import sinyal as SG
+import borsa as B
 import importlib.util, glob, os
 def _load_val():
     try:
@@ -73,7 +74,7 @@ if len(S) and "IslemHacmi" not in S.columns:
 @st.cache_data(ttl=1800)
 def get_quality(): return K.load_all()
 Q = get_quality()
-QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"] + SG.NEWC
+QC = ["Kalite", "Kaynak", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"] + SG.NEWC
 if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
 for c in QC:
     if c not in S: S[c] = np.nan
@@ -350,3 +351,18 @@ with tabs[13]:
     for ttl, items in card:
         st.markdown(f"**{ttl}**"); cs = st.columns(4)
         for n_, (lab, val) in enumerate(items): cs[n_ % 4].metric(lab, val)
+    ok_, rk_, stop_ = SG.thesis(r)
+    st.markdown("**Hisse tezi (kurallara dayalı)**")
+    st.markdown("İlgi çekici yönler: " + ("; ".join(ok_) if ok_ else "belirgin yok") + ".")
+    st.markdown("Riskler: " + ("; ".join(rk_) if rk_ else "belirgin yok") + ".")
+    if pd.notna(stop_): st.markdown(f"Geçersizlik: {stop_:.2f} TL altında kapanış (2 ATR) fikri zayıflatır.")
+    st.caption(f"Veri kalitesi: %{fm(r.VeriKalite, 0)} (temel alanların doluluğu) · Bilanço kaynağı: {r.get('Kaynak', '—') if pd.notna(r.get('Kaynak', np.nan)) else '—'}")
+    b1, b2 = st.columns(2)
+    if b1.button("📣 Analist hedefi ve ortaklık yapısı", key="anl"):
+        try:
+            res_ = B.analyst(pick)
+            for k_, v_ in res_.items(): st.markdown(f"**{k_}**"); st.write(v_)
+        except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
+    if b2.button("🔧 borsapy testi", key="bpt"):
+        try: st.write(B.raw_labels(pick))
+        except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")

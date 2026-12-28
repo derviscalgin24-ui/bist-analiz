@@ -1,6 +1,7 @@
 import json, time
 import numpy as np, pandas as pd, yfinance as yf
 import engine as E
+import borsa as B
 
 NA_SEKTOR = {"Banka", "Aracı Kurum", "Sigorta", "Finans"}
 
@@ -131,7 +132,16 @@ def update_quality(symbols=None, progress=None):
             t = yf.Ticker(s + ".IS"); info = {}
             try: info = t.info or {}
             except Exception: pass
-            res = compute(E.sector_of(s), t.balance_sheet, t.financials, t.cashflow, info)
+            bs, fin, cf, kay = t.balance_sheet, t.financials, t.cashflow, "Yahoo"
+            poor = pd.isna(_g(fin, ["Total Revenue"])) or pd.isna(_g(bs, ["Total Assets"])) or pd.isna(_g(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"]))
+            if poor:
+                try:
+                    b = B.fetch(s)
+                    if b and b["bs"] is not None and b["fin"] is not None:
+                        bs, fin, cf, kay = b["bs"], b["fin"], (b["cf"] if b["cf"] is not None else cf), "borsapy"
+                        info = {**{k_: v_ for k_, v_ in b["info"].items() if v_ is not None}, **{k_: v_ for k_, v_ in info.items() if v_ is not None}}
+                except Exception: pass
+            res = compute(E.sector_of(s), bs, fin, cf, info); res["Kaynak"] = kay
             con.execute("INSERT OR REPLACE INTO quality VALUES(?,?,?)", (s, json.dumps(res, default=lambda o: None), time.time())); con.commit()
         except Exception: pass
         if progress: progress((i + 1) / len(symbols), s)
