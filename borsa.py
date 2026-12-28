@@ -6,7 +6,7 @@ except Exception:
     bp = None
 
 MAP = {
-    "Total Assets": ["toplam varlıklar", "toplam aktifler"],
+    "Total Assets": ["toplam varlıklar", "toplam aktifler", "toplam aktif"],
     "Current Assets": ["dönen varlıklar"],
     "Current Liabilities": ["kısa vadeli yükümlülükler"],
     "Retained Earnings": ["geçmiş yıllar kar", "geçmiş yıllar zarar", "birikmiş kar"],
@@ -17,21 +17,21 @@ MAP = {
     "Cash And Cash Equivalents": ["nakit ve nakit benzerleri"],
     "Accounts Receivable": ["ticari alacaklar"],
     "Net PPE": ["maddi duran varlıklar"],
-    "Total Revenue": ["satış gelirleri", "hasılat"],
+    "Total Revenue": ["satış gelirleri", "hasılat", "net faiz geliri", "faiz gelirleri"],
     "Gross Profit": ["brüt kar", "ticari faaliyetlerden brüt kar"],
     "Operating Income": ["esas faaliyet karı", "faaliyet karı"],
     "EBIT": ["faaliyet karı"],
     "Pretax Income": ["vergi öncesi kar", "sürdürülen faaliyetler vergi öncesi"],
     "Tax Provision": ["vergi gideri", "dönem vergi"],
     "Interest Expense": ["finansman giderleri"],
-    "Net Income": ["net dönem karı", "dönem net karı", "ana ortaklık payları"],
+    "Net Income": ["net dönem karı", "net dönem kârı", "net dönem k", "dönem net k", "ana ortaklık payları"],
     "Selling General And Administration": ["genel yönetim giderleri"],
     "Operating Cash Flow": ["işletme faaliyetlerinden", "faaliyetlerden elde edilen nakit"],
     "Capital Expenditure": ["maddi duran varlık alımları", "maddi ve maddi olmayan duran varlık alım"],
     "Depreciation And Amortization": ["amortisman"],
 }
 
-def _lc(s): return str(s).replace("İ", "i").replace("I", "ı").lower()
+def _lc(s): return str(s).strip().replace("İ", "i").replace("I", "ı").lower()
 
 def _orient(df):
     if df is None or not hasattr(df, "shape") or df.empty: return None
@@ -90,6 +90,7 @@ def raw_labels(sym):
         try:
             d = _both(t, k)
             if d is None: raise ValueError("veri yok (XI_29 ve UFRS denendi)")
-            out[k] = (d.shape, list(map(str, d.index[:12])), list(map(str, d.columns[:4])))
+            ix = list(map(str, d.index)); keys = ("kar", "kâr", "özkaynak", "toplam", "faiz", "hasılat", "satış", "amortisman", "işletme", "nakit")
+            out[k] = (d.shape, [x for x in ix if any(w in _lc(x) for w in keys)][:30], list(map(str, d.columns[:4])), "ilk satır: " + ix[0])
         except Exception as ex: out[k] = f"hata: {type(ex).__name__}: {str(ex)[:120]}"
     return out
