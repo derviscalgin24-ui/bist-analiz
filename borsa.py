@@ -23,7 +23,7 @@ MAP = {
     "EBIT": ["faaliyet karı"],
     "Pretax Income": ["vergi öncesi kar", "sürdürülen faaliyetler vergi öncesi"],
     "Tax Provision": ["vergi gideri", "dönem vergi"],
-    "Interest Expense": ["finansman giderleri"],
+    "Interest Expense": ["finansman giderleri", "finansman gideri (", "faiz giderleri"],
     "Net Income": ["net dönem karı", "net dönem kârı", "net dönem k", "dönem net k", "ana ortaklık payları"],
     "Selling General And Administration": ["genel yönetim giderleri"],
     "Operating Cash Flow": ["işletme faaliyetlerinden", "faaliyetlerden elde edilen nakit"],
@@ -90,7 +90,7 @@ def raw_labels(sym):
         try:
             d = _both(t, k)
             if d is None: raise ValueError("veri yok (XI_29 ve UFRS denendi)")
-            ix = list(map(str, d.index)); keys = ("kar", "kâr", "özkaynak", "toplam", "faiz", "hasılat", "satış", "amortisman", "işletme", "nakit")
-            out[k] = (d.shape, [x for x in ix if any(w in _lc(x) for w in keys)][:30], list(map(str, d.columns[:4])), "ilk satır: " + ix[0])
+            ix = list(map(str, d.index)); keys = ("kar", "kâr", "özkaynak", "toplam", "faiz", "hasılat", "satış", "amortisman", "işletme", "nakit", "borç", "finansal", "gider", "yükümlülük", "kiralama", "vergi")
+            out[k] = (d.shape, [x for x in ix if any(w in _lc(x) for w in keys)][:90], list(map(str, d.columns[:4])), "ilk satır: " + ix[0])
         except Exception as ex: out[k] = f"hata: {type(ex).__name__}: {str(ex)[:120]}"
     return out
