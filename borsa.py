@@ -56,10 +56,20 @@ def _normalize(df):
     if not rows: return None
     return pd.DataFrame(rows, index=d.columns).T
 
+def _stmt(t, name, group):
+    fn = getattr(t, "get_" + name)
+    try: return fn(financial_group=group) if group else fn()
+    except Exception: return None
+
+def _both(t, name):
+    d = _stmt(t, name, None)
+    if d is None or getattr(d, "empty", True): d = _stmt(t, name, "UFRS")
+    return d
+
 def fetch(sym):
     if bp is None: return None
     t = bp.Ticker(sym)
-    out = dict(bs=_normalize(t.balance_sheet), fin=_normalize(t.income_stmt), cf=_normalize(t.cashflow), info={})
+    out = dict(bs=_normalize(_both(t, "balance_sheet")), fin=_normalize(_both(t, "income_stmt")), cf=_normalize(_both(t, "cashflow")), info={})
     try: out["info"] = dict(t.info or {})
     except Exception: pass
     return out
@@ -78,6 +88,8 @@ def raw_labels(sym):
     t = bp.Ticker(sym); out = {}
     for k in ["balance_sheet", "income_stmt", "cashflow"]:
         try:
-            d = getattr(t, k); out[k] = (d.shape, list(map(str, d.index[:12])), list(map(str, d.columns[:4])))
+            d = _both(t, k)
+            if d is None: raise ValueError("veri yok (XI_29 ve UFRS denendi)")
+            out[k] = (d.shape, list(map(str, d.index[:12])), list(map(str, d.columns[:4])))
         except Exception as ex: out[k] = f"hata: {type(ex).__name__}: {str(ex)[:120]}"
     return out
