@@ -10,7 +10,7 @@ def _init():
 
 def needs_update(days=7):
     con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone()
-    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 5%'").fetchone()[0]; con.close()
+    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 6%'").fetchone()[0]; con.close()
     return (not r[1]) or old > 0 or (time.time() - (r[0] or 0) > days * 86400)
 
 def _g(df, names, i=0):
@@ -137,7 +137,7 @@ def compute(sector, bs, fin, cf, info, fx=None):
     bvps_ = eq_ * mult / sh_ if ok_sh and pd.notna(eq_) else sc(info.get("bookValue"))
     cfo, fcf = sc(cfo), sc(fcf)
     return dict(**extra, ParaBirimi=ccy, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=5, EPS=eps_, BVPS=bvps_, Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+        Kalite=label(sector, abz, pf, bb), v=6, EPS=eps_, BVPS=bvps_, Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
 
 
 def _bp_ready(b):
