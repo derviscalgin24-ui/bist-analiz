@@ -105,7 +105,11 @@ def compute(sector, bs, fin, cf, info, fx=None):
     if sector in NA_SEKTOR:
         az, abz, bm, bb = np.nan, "Uygulanamaz", np.nan, "Uygulanamaz"; nr, nw = "Uygulanamaz", "Finansal şirketlerde nakit akışı analizi anlamlı değil."
     def gr(keys):
-        a0, a1 = _g(fin, keys, 0), _g(fin, keys, 1)
+        a0, a1 = np.nan, np.nan
+        for n_ in keys:
+            if fin is not None and n_ in fin.index:
+                vv = pd.to_numeric(fin.loc[n_], errors="coerce").dropna().values
+                if len(vv) >= 2: a0, a1 = float(vv[0]), float(vv[1]); break
         return (a0 / a1 - 1) if pd.notna(a0) and pd.notna(a1) and a1 > 0 else np.nan
     bgr = info.get("revenueGrowth"); bgr = gr(["Total Revenue"]) if bgr is None or pd.isna(bgr) else bgr
     kgr = info.get("earningsGrowth"); kgr = gr(["Net Income"]) if kgr is None or pd.isna(kgr) else kgr
