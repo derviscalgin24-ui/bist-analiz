@@ -24,11 +24,15 @@ import kap_veri as KAPV
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
 st.title("📈 BIST Analiz Merkezi")
 st.caption("Gecikmeli gün sonu verisi (Yahoo Finance). Yatırım tavsiyesi değildir; skorlar aday daraltma aracıdır.")
+import os as _os, gzip as _gz, shutil as _sh
+_GZ = _os.path.join(E.BASE, "bist.db.gz")
+if _os.path.exists(_GZ) and (not _os.path.exists(E.DB) or _os.path.getmtime(_GZ) > _os.path.getmtime(E.DB)):
+    with _gz.open(_GZ, "rb") as _f, open(E.DB, "wb") as _o: _sh.copyfileobj(_f, _o)
 E.db().close()
 
 if "auto" not in st.session_state:
     st.session_state.auto = True
-    if E.needs_update(3):
+    if E.needs_update(3) and not _os.path.exists(_GZ):
         bar = st.progress(0.0, "Veriler güncelleniyor. İlk açılış 10-15 dk sürebilir, ekranı açık tut...")
         E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
         E.update_fund(progress=lambda p, s: bar.progress(p, f"Temel: {s}"))
@@ -36,7 +40,7 @@ if "auto" not in st.session_state:
 
 if "qauto" not in st.session_state:
     st.session_state.qauto = True
-    if K.needs_update(7):
+    if False and K.needs_update(7):
         bar = st.progress(0.0, "Kalite ve nakit verileri alınıyor (3-6 dk)...")
         K.update_quality(progress=lambda p, s: bar.progress(p, f"Bilanço: {s}")); bar.empty(); st.cache_data.clear()
 
@@ -44,7 +48,7 @@ with st.sidebar:
     st.header("Veri")
     lu = E.last_update()
     st.caption("Son güncelleme: " + (pd.Timestamp(lu, unit="s", tz="UTC").tz_convert("Europe/Istanbul").strftime("%d.%m.%Y %H:%M") if lu else "yok"))
-    st.caption("Uygulama açıldığında veri 3 saatten eskiyse otomatik yenilenir.")
+    st.caption("Veri hafta içi her gün 19:00'da otomatik güncellenir.")
     if st.button("🔄 Şimdi güncelle"):
         bar = st.progress(0.0, "Fiyatlar")
         n = E.update_prices(progress=lambda p, s: bar.progress(p, f"Fiyat: {s}"))
