@@ -127,9 +127,13 @@ def compute(sector, bs, fin, cf, info, fx=None):
         mult = (fx or {}).get(ccy, np.nan)
         for kx in ["FDFAVOK", "FDSatis", "PDSatis", "PEG"]: extra[kx] = np.nan
     sc = lambda v: v * mult if v is not None and pd.notna(v) else v
+    ni_, eq_, sh_ = _g(fin, ["Net Income"], 0), _g(bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"], 0), info.get("sharesOutstanding")
+    ok_sh = sh_ is not None and pd.notna(sh_) and sh_ > 0 and pd.notna(mult)
+    eps_ = ni_ * mult / sh_ if ok_sh and pd.notna(ni_) else sc(info.get("trailingEps"))
+    bvps_ = eq_ * mult / sh_ if ok_sh and pd.notna(eq_) else sc(info.get("bookValue"))
     cfo, fcf = sc(cfo), sc(fcf)
     return dict(**extra, ParaBirimi=ccy, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=4, EPS=sc(info.get("trailingEps")), BVPS=sc(info.get("bookValue")), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+        Kalite=label(sector, abz, pf, bb), v=4, EPS=eps_, BVPS=bvps_, Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
 
 def update_quality(symbols=None, progress=None):
     symbols = symbols or E.fund_set(); con = _init(); fx = {}
