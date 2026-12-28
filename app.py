@@ -72,7 +72,7 @@ if len(S) and "IslemHacmi" not in S.columns:
 @st.cache_data(ttl=1800)
 def get_quality(): return K.load_all()
 Q = get_quality()
-QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume"]
+QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"]
 if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
 for c in QC:
     if c not in S: S[c] = np.nan
