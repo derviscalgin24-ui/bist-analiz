@@ -235,6 +235,12 @@ with tabs[7]:
     fkmax = c1.slider("En yüksek F/K", 1, 40, 12); bmin = c2.slider("En düşük gelir büyümesi (%)", 0, 150, 30); pdmax = c3.slider("En yüksek PD/DD", 0.5, 10.0, 3.0)
     nkf = st.multiselect("Nakit riski", ["Yeşil", "Sarı", "Kırmızı", "Veri yok", "Uygulanamaz"], default=["Yeşil", "Sarı", "Uygulanamaz"], key="nkf")
     st.caption(f"Veri durumu · F/K olan: {int(S.FK.notna().sum())} · PD/DD olan: {int(S.PDDD.notna().sum())} · büyüme verisi olan: {int(S.Buyume.notna().sum())} · nakit: " + ", ".join(f"{k}: {v}" for k, v in S.Nakit.value_counts().items()))
+    if st.button("🔧 Büyüme testi (THYAO, ASELS, EREGL)"):
+        for s_ in ["THYAO", "ASELS", "EREGL"]:
+            try:
+                t_ = yf.Ticker(s_ + ".IS"); f_ = t_.financials
+                st.write(s_, "gelir tablosu:", getattr(f_, "shape", None), "· sonuç:", {k: (None if v is None or (isinstance(v, float) and v != v) else round(float(v), 3)) for k, v in K.compute(E.sector_of(s_), t_.balance_sheet, f_, t_.cashflow, t_.info or {}).items() if k in ("Buyume", "KarBuyume", "FK", "PDDD")})
+            except Exception as ex_: st.error(f"{s_}: {type(ex_).__name__}: {str(ex_)[:200]}")
     o = S[(S.FK > 0) & (S.FK <= fkmax) & (S.PDDD <= pdmax) & ((S.Buyume * 100 >= bmin) | ((bmin == 0) & S.Buyume.isna())) & (S.Nakit.isin(nkf))]
     st.write(f"**{len(o)}** hisse filtreyi geçti")
     if len(o): st.dataframe(o.sort_values("Skor", ascending=False)[["Sembol", "Sektor", "Fiyat", "Skor", "Sinyal", "FK", "PDDD", "Buyume", "Kalite", "Nakit"]], hide_index=True, use_container_width=True)
