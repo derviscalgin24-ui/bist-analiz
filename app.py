@@ -1,6 +1,7 @@
 import streamlit as st, pandas as pd, numpy as np, plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import engine as E
+import yfinance as yf
 import kalite as K
 import importlib.util, glob, os
 def _load_val():
@@ -271,7 +272,14 @@ with tabs[9]:
 with tabs[10]:
     st.subheader("Makul Değer Listesi")
     st.caption("DCF, PD/DD-ROE, sektör F/K ve Graham yöntemlerinin ağırlıklı ortalaması. Varsayımlar sol menüde. Enflasyon muhasebesi sonuçları bozabilir.")
-    d1, d2 = st.columns(2); et = d1.multiselect("Değer etiketi", ["Ucuz", "Makul", "Pahalı"], default=["Ucuz"]); gv = d2.multiselect("Güven", ["Yüksek", "Orta", "Düşük"], default=["Yüksek", "Orta"])
+    st.caption(f"Değerleme hesaplanan: {int((S.DegerEtiket != 'Veri yok').sum())} / {len(S)} hisse · EPS verisi olan: {int(S.EPS.notna().sum())} · kalite verisi olan: {int((S.Kalite != 'Veri yok').sum())}")
+    if st.button("🔧 Yahoo bağlantı testi (AKBNK)"):
+        try:
+            t = yf.Ticker("AKBNK.IS"); inf = t.info or {}
+            st.write(f"info alan sayısı: {len(inf)} · EPS: {inf.get('trailingEps')} · defter değeri: {inf.get('bookValue')} · sektör: {inf.get('sector')}")
+            st.write(f"bilanço tablosu boyutu: {getattr(t.balance_sheet, 'shape', None)} · nakit akışı: {getattr(t.cashflow, 'shape', None)}")
+        except Exception as ex: st.error(f"Hata: {type(ex).__name__}: {str(ex)[:300]}")
+    d1, d2 = st.columns(2); et = d1.multiselect("Değer etiketi", ["Ucuz", "Makul", "Pahalı", "Veri yok"], default=["Ucuz"]); gv = d2.multiselect("Güven", ["Yüksek", "Orta", "Düşük"], default=["Yüksek", "Orta"])
     ms = st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="mh3")
     m = S[S.DegerEtiket.isin(et) & S.DegerGuven.isin(gv) & (S.IslemHacmi.fillna(0) >= ms)].sort_values("GuvenlikMarji", ascending=False)
     st.write(f"**{len(m)}** hisse")
