@@ -9,7 +9,7 @@ def _init():
 
 def needs_update(days=7):
     con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone()
-    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 2%'").fetchone()[0]; con.close()
+    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 3%'").fetchone()[0]; con.close()
     return (not r[1]) or old > 0 or (time.time() - (r[0] or 0) > days * 86400)
 
 def _g(df, names, i=0):
@@ -103,8 +103,13 @@ def compute(sector, bs, fin, cf, info):
     az, abz = altman(bs, fin); pf = piotroski(bs, fin, cf); bm, bb = beneish(bs, fin, cf); nr, nw, cfo, fcf, dg = cash_risk(bs, fin, cf)
     if sector in NA_SEKTOR:
         az, abz, bm, bb = np.nan, "Uygulanamaz", np.nan, "Uygulanamaz"; nr, nw = "Uygulanamaz", "Finansal şirketlerde nakit akışı analizi anlamlı değil."
+    def gr(keys):
+        a0, a1 = _g(fin, keys, 0), _g(fin, keys, 1)
+        return (a0 / a1 - 1) if pd.notna(a0) and pd.notna(a1) and a1 > 0 else np.nan
+    bgr = info.get("revenueGrowth"); bgr = gr(["Total Revenue"]) if bgr is None or pd.isna(bgr) else bgr
+    kgr = info.get("earningsGrowth"); kgr = gr(["Net Income"]) if kgr is None or pd.isna(kgr) else kgr
     return dict(Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=2, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=info.get("revenueGrowth"), KarBuyume=info.get("earningsGrowth"))
+        Kalite=label(sector, abz, pf, bb), v=3, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
 
 def update_quality(symbols=None, progress=None):
     symbols = symbols or E.fund_set(); con = _init()
