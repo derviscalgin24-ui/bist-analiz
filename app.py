@@ -91,6 +91,10 @@ for c in ["KararPuan", "VeriGuveni", "PatPuan", "IslemHacmi", "GuvenlikMarji"]:
 S["KararPuan"] = S["KararPuan"].fillna(S["Skor"])
 S["VeriGuveni"] = S["VeriGuveni"].fillna(35.0)
 S["Karar"] = np.select([S.KararPuan >= 70, S.KararPuan >= 58, S.KararPuan >= 45], ["Güçlü aday", "İzlemeye değer", "Nötr"], "Zayıf / kaçın")
+for c_ in ["EPS", "BVPS", "Fiyat"]:
+    if c_ in S: S[c_] = pd.to_numeric(S[c_], errors="coerce")
+if "EPS" in S: S["FK"] = np.where(S.EPS > 0, S.Fiyat / S.EPS, np.nan)
+if "BVPS" in S: S["PDDD"] = np.where(S.BVPS > 0, S.Fiyat / S.BVPS, np.nan)
 S = SG.motor(S)
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()

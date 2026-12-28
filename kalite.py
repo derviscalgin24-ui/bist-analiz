@@ -100,7 +100,7 @@ def label(sector, az, pf, bm):
         + (2 if bm == "Temiz" else 0 if bm == "Manipülasyon riski" else 1)
     return "Yüksek kalite" if pts >= 5 else "Orta kalite" if pts >= 3 else "Zayıf kalite"
 
-def compute(sector, bs, fin, cf, info):
+def compute(sector, bs, fin, cf, info, fx=None):
     az, abz = altman(bs, fin); pf = piotroski(bs, fin, cf); bm, bb = beneish(bs, fin, cf); nr, nw, cfo, fcf, dg = cash_risk(bs, fin, cf)
     if sector in NA_SEKTOR:
         az, abz, bm, bb = np.nan, "Uygulanamaz", np.nan, "Uygulanamaz"; nr, nw = "Uygulanamaz", "Finansal şirketlerde nakit akışı analizi anlamlı değil."
@@ -122,11 +122,20 @@ def compute(sector, bs, fin, cf, info):
     extra = dict(ROIC=roic, ROA=roa, NetBorcFAVOK=ndeb, FaizKarsilama=faizk, CariOran=cur, PEG=peg, FDFAVOK=info.get("enterpriseToEbitda"), FDSatis=info.get("enterpriseToRevenue"),
         PDSatis=info.get("priceToSalesTrailing12Months"), TemettuVerim=info.get("dividendYield"), PiyasaDeg=info.get("marketCap"), BrutMarj=info.get("grossMargins"),
         FaalMarj=info.get("operatingMargins"), NetMarj=info.get("profitMargins"), BorcOzkaynak=info.get("debtToEquity"), HizliOran=info.get("quickRatio"))
-    return dict(**extra, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=4, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+    ccy = str(info.get("financialCurrency") or "TRY").upper(); mult = 1.0
+    if ccy != "TRY":
+        mult = (fx or {}).get(ccy, np.nan)
+        for kx in ["FDFAVOK", "FDSatis", "PDSatis", "PEG"]: extra[kx] = np.nan
+    sc = lambda v: v * mult if v is not None and pd.notna(v) else v
+    cfo, fcf = sc(cfo), sc(fcf)
+    return dict(**extra, ParaBirimi=ccy, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
+        Kalite=label(sector, abz, pf, bb), v=4, EPS=sc(info.get("trailingEps")), BVPS=sc(info.get("bookValue")), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
 
 def update_quality(symbols=None, progress=None):
-    symbols = symbols or E.fund_set(); con = _init()
+    symbols = symbols or E.fund_set(); con = _init(); fx = {}
+    for c_ in ["USD", "EUR"]:
+        try: fx[c_] = float(yf.Ticker(c_ + "TRY=X").history(period="5d")["Close"].dropna().iloc[-1])
+        except Exception: pass
     for i, s in enumerate(symbols):
         try:
             t = yf.Ticker(s + ".IS"); info = {}
@@ -141,7 +150,7 @@ def update_quality(symbols=None, progress=None):
                         bs, fin, cf, kay = b["bs"], b["fin"], (b["cf"] if b["cf"] is not None else cf), "borsapy"
                         info = {**{k_: v_ for k_, v_ in b["info"].items() if v_ is not None}, **{k_: v_ for k_, v_ in info.items() if v_ is not None}}
                 except Exception: pass
-            res = compute(E.sector_of(s), bs, fin, cf, info); res["Kaynak"] = kay
+            res = compute(E.sector_of(s), bs, fin, cf, info, fx); res["Kaynak"] = kay
             con.execute("INSERT OR REPLACE INTO quality VALUES(?,?,?)", (s, json.dumps(res, default=lambda o: None), time.time())); con.commit()
         except Exception: pass
         if progress: progress((i + 1) / len(symbols), s)
