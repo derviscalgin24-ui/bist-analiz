@@ -235,6 +235,9 @@ with tabs[7]:
     fkmax = c1.slider("En yüksek F/K", 1, 40, 12); bmin = c2.slider("En düşük gelir büyümesi (%)", 0, 150, 30); pdmax = c3.slider("En yüksek PD/DD", 0.5, 10.0, 3.0)
     nkf = st.multiselect("Nakit riski", ["Yeşil", "Sarı", "Kırmızı", "Veri yok", "Uygulanamaz"], default=["Yeşil", "Sarı", "Uygulanamaz"], key="nkf")
     st.caption(f"Veri durumu · F/K olan: {int(S.FK.notna().sum())} · PD/DD olan: {int(S.PDDD.notna().sum())} · büyüme verisi olan: {int(S.Buyume.notna().sum())} · nakit: " + ", ".join(f"{k}: {v}" for k, v in S.Nakit.value_counts().items()))
+    if st.button("🔄 Kalite ve büyüme verisini şimdi güncelle (birkaç dk sürer)"):
+        bar_ = st.progress(0.0, "Başlıyor...")
+        K.update_quality(progress=lambda p, s: bar_.progress(p, f"Bilanço: {s}")); bar_.empty(); st.cache_data.clear(); st.success("Güncellendi, sayfa yenileniyor"); st.rerun()
     if st.button("🔧 Büyüme testi (THYAO, ASELS, EREGL)"):
         for s_ in ["THYAO", "ASELS", "EREGL"]:
             try:
