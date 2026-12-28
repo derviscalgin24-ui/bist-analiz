@@ -111,8 +111,8 @@ def compute(sector, bs, fin, cf, info, fx=None):
                 vv = pd.to_numeric(fin.loc[n_], errors="coerce").dropna().values
                 if len(vv) >= 2: a0, a1 = float(vv[0]), float(vv[1]); break
         return (a0 / a1 - 1) if pd.notna(a0) and pd.notna(a1) and a1 > 0 else np.nan
-    bgr = info.get("revenueGrowth"); bgr = gr(["Total Revenue"]) if bgr is None or pd.isna(bgr) else bgr
-    kgr = info.get("earningsGrowth"); kgr = gr(["Net Income"]) if kgr is None or pd.isna(kgr) else kgr
+    bgr = gr(["Total Revenue"]); bgr = info.get("revenueGrowth") if pd.isna(bgr) else bgr
+    kgr = gr(["Net Income"]); kgr = info.get("earningsGrowth") if pd.isna(kgr) else kgr
     ebit = _g(fin, ["EBIT", "Operating Income"]); pre = _g(fin, ["Pretax Income"]); tax = _g(fin, ["Tax Provision"])
     tr = float(np.clip(tax / pre, 0, 0.3)) if pd.notna(tax) and pd.notna(pre) and pre > 0 else 0.2
     eq = _g(bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]); debt = _g(bs, ["Total Debt"]); cash = _g(bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
