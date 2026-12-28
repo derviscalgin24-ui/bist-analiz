@@ -233,7 +233,9 @@ with tabs[7]:
     st.subheader("Fırsat Listesi: ucuz + güçlü büyüme + temiz nakit")
     c1, c2, c3 = st.columns(3)
     fkmax = c1.slider("En yüksek F/K", 1, 40, 12); bmin = c2.slider("En düşük gelir büyümesi (%)", 0, 150, 30); pdmax = c3.slider("En yüksek PD/DD", 0.5, 10.0, 3.0)
-    o = S[(S.FK > 0) & (S.FK <= fkmax) & (S.PDDD <= pdmax) & (S.Buyume * 100 >= bmin) & (S.Nakit == "Yeşil")]
+    nkf = st.multiselect("Nakit riski", ["Yeşil", "Sarı", "Kırmızı", "Veri yok", "Uygulanamaz"], default=["Yeşil", "Sarı", "Uygulanamaz"], key="nkf")
+    st.caption(f"Veri durumu · F/K olan: {int(S.FK.notna().sum())} · PD/DD olan: {int(S.PDDD.notna().sum())} · büyüme verisi olan: {int(S.Buyume.notna().sum())} · nakit: " + ", ".join(f"{k}: {v}" for k, v in S.Nakit.value_counts().items()))
+    o = S[(S.FK > 0) & (S.FK <= fkmax) & (S.PDDD <= pdmax) & (S.Buyume * 100 >= bmin) & (S.Nakit.isin(nkf))]
     st.write(f"**{len(o)}** hisse filtreyi geçti")
     if len(o): st.dataframe(o.sort_values("Skor", ascending=False)[["Sembol", "Sektor", "Fiyat", "Skor", "Sinyal", "FK", "PDDD", "Buyume", "Kalite", "Nakit"]], hide_index=True, use_container_width=True)
     else: st.info("Filtreyi geçen hisse yok. F/K sınırını artır veya büyüme eşiğini düşür.")
