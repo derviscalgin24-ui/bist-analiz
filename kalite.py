@@ -9,7 +9,7 @@ def _init():
 
 def needs_update(days=7):
     con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone()
-    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 3%'").fetchone()[0]; con.close()
+    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 4%'").fetchone()[0]; con.close()
     return (not r[1]) or old > 0 or (time.time() - (r[0] or 0) > days * 86400)
 
 def _g(df, names, i=0):
@@ -108,8 +108,21 @@ def compute(sector, bs, fin, cf, info):
         return (a0 / a1 - 1) if pd.notna(a0) and pd.notna(a1) and a1 > 0 else np.nan
     bgr = info.get("revenueGrowth"); bgr = gr(["Total Revenue"]) if bgr is None or pd.isna(bgr) else bgr
     kgr = info.get("earningsGrowth"); kgr = gr(["Net Income"]) if kgr is None or pd.isna(kgr) else kgr
-    return dict(Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=3, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+    ebit = _g(fin, ["EBIT", "Operating Income"]); pre = _g(fin, ["Pretax Income"]); tax = _g(fin, ["Tax Provision"])
+    tr = float(np.clip(tax / pre, 0, 0.3)) if pd.notna(tax) and pd.notna(pre) and pre > 0 else 0.2
+    eq = _g(bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]); debt = _g(bs, ["Total Debt"]); cash = _g(bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
+    ic = eq + (0 if pd.isna(debt) else debt) - (0 if pd.isna(cash) else cash) if pd.notna(eq) else np.nan
+    roic = ebit * (1 - tr) / ic if pd.notna(ebit) and pd.notna(ic) and ic > 0 else np.nan
+    ebitda = _g(fin, ["EBITDA", "Normalized EBITDA"]); ndebt = (0 if pd.isna(debt) else debt) - (0 if pd.isna(cash) else cash) if pd.notna(debt) else np.nan
+    ndeb = _div(ndebt, ebitda) if pd.notna(ebitda) and ebitda > 0 else np.nan
+    intx = _g(fin, ["Interest Expense"]); faizk = _div(ebit, abs(intx)) if pd.notna(intx) and intx != 0 else np.nan
+    roa = _div(_g(fin, ["Net Income"]), _g(bs, ["Total Assets"])); cur = _div(_g(bs, ["Current Assets"]), _g(bs, ["Current Liabilities"]))
+    peg = info.get("trailingPegRatio") if info.get("trailingPegRatio") is not None else info.get("pegRatio")
+    extra = dict(ROIC=roic, ROA=roa, NetBorcFAVOK=ndeb, FaizKarsilama=faizk, CariOran=cur, PEG=peg, FDFAVOK=info.get("enterpriseToEbitda"), FDSatis=info.get("enterpriseToRevenue"),
+        PDSatis=info.get("priceToSalesTrailing12Months"), TemettuVerim=info.get("dividendYield"), PiyasaDeg=info.get("marketCap"), BrutMarj=info.get("grossMargins"),
+        FaalMarj=info.get("operatingMargins"), NetMarj=info.get("profitMargins"), BorcOzkaynak=info.get("debtToEquity"), HizliOran=info.get("quickRatio"))
+    return dict(**extra, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
+        Kalite=label(sector, abz, pf, bb), v=4, EPS=info.get("trailingEps"), BVPS=info.get("bookValue"), Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
 
 def update_quality(symbols=None, progress=None):
     symbols = symbols or E.fund_set(); con = _init()
@@ -130,7 +143,7 @@ def load_all():
     for s, j in rows:
         d = json.loads(j); d["Sembol"] = s; out.append(d)
     df = pd.DataFrame(out)
-    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"]:
+    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout", "ROIC", "ROA", "NetBorcFAVOK", "FaizKarsilama", "CariOran", "PEG", "FDFAVOK", "FDSatis", "PDSatis", "TemettuVerim", "PiyasaDeg", "BrutMarj", "FaalMarj", "NetMarj", "BorcOzkaynak", "HizliOran"]:
         if c in df: df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 

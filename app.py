@@ -3,6 +3,7 @@ from plotly.subplots import make_subplots
 import engine as E
 import yfinance as yf
 import kalite as K
+import sinyal as SG
 import importlib.util, glob, os
 def _load_val():
     try:
@@ -72,7 +73,7 @@ if len(S) and "IslemHacmi" not in S.columns:
 @st.cache_data(ttl=1800)
 def get_quality(): return K.load_all()
 Q = get_quality()
-QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"]
+QC = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"] + SG.NEWC
 if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
 for c in QC:
     if c not in S: S[c] = np.nan
@@ -89,10 +90,11 @@ for c in ["KararPuan", "VeriGuveni", "PatPuan", "IslemHacmi", "GuvenlikMarji"]:
 S["KararPuan"] = S["KararPuan"].fillna(S["Skor"])
 S["VeriGuveni"] = S["VeriGuveni"].fillna(35.0)
 S["Karar"] = np.select([S.KararPuan >= 70, S.KararPuan >= 58, S.KararPuan >= 45], ["Güçlü aday", "İzlemeye değer", "Nötr"], "Zayıf / kaçın")
+S = SG.motor(S)
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
-tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı", "📐 Formasyonlar", "💰 Makul Değer", "🧠 Karar Motoru", "⭐ Takip"])
+tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı", "📐 Formasyonlar", "💰 Makul Değer", "🧠 Karar Motoru", "⭐ Takip", "🎯 Sinyal Motoru"])
 
 with tabs[0]:
     st.subheader(f"Veri tarihi: {S.Tarih.max()} · {len(S)} hisse")
@@ -315,3 +317,36 @@ with tabs[12]:
         con.execute("DELETE FROM watch"); con.executemany("INSERT INTO watch VALUES(?)", [(x,) for x in sel]); con.commit(); st.success("Kaydedildi")
     con.close()
     if sel: st.dataframe(S[S.Sembol.isin(sel)][["Sembol", "Fiyat", "Gunluk", "Skor", "Sinyal", "Karar", "KararPuan", "MakulDeger", "GuvenlikMarji", "RSI", "Destek", "Direnc"]], hide_index=True, use_container_width=True)
+
+with tabs[13]:
+    st.subheader("Sinyal Motoru: AL / TUT / SAT + ucuz / pahalı")
+    st.caption("Puan = teknik %30 + değerleme %25 + kalite %20 + büyüme %10 + risk %15. Verisi olmayan bileşen hesaba katılmaz. Aday daraltma aracıdır, yatırım tavsiyesi değildir.")
+    g1, g2 = st.columns(2)
+    sg = g1.multiselect("Sinyal", ["GÜÇLÜ AL", "AL", "TUT", "AZALT", "SAT", "Veri yok"], default=["GÜÇLÜ AL", "AL"], key="sg")
+    dg_ = g2.multiselect("Değerleme", ["Ucuz", "Makul", "Pahalı", "Veri yok"], default=["Ucuz", "Makul", "Pahalı", "Veri yok"], key="dg_")
+    g3, g4, g5 = st.columns(3)
+    vgm = g3.slider("En az veri güveni %", 0, 100, 0, key="vgm"); hm = g4.slider("En az işlem hacmi (milyon TL)", 0, 500, 0, key="hm"); sec_ = g5.multiselect("Sektör", sorted(S.Sektor.unique()), key="sec_")
+    X = S[S.MotorSinyal.isin(sg) & S.DegerlemeEtiket.isin(dg_) & (S.VeriGuveni.fillna(0) >= vgm) & (S.IslemHacmi.fillna(0) >= hm)]
+    if sec_: X = X[X.Sektor.isin(sec_)]
+    st.write(f"**{len(X)}** hisse · tüm hisselerde dağılım: " + ", ".join(f"{k}: {v}" for k, v in S.MotorSinyal.value_counts().items()))
+    cols = ["Sembol", "Sektor", "Fiyat", "MotorSinyal", "SinyalPuan", "DegerlemeEtiket", "TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan", "VeriGuveni", "Gerekce"]
+    if len(X): st.dataframe(X.sort_values("SinyalPuan", ascending=False)[cols], hide_index=True, use_container_width=True)
+    st.markdown("#### Hisse kartı: tüm çarpan ve göstergeler")
+    pick = st.selectbox("Hisse", list(S.Sembol), key="skart")
+    r = S[S.Sembol == pick].iloc[0]
+    def fm(v, n=2, pct=False):
+        try:
+            if v is None or pd.isna(v): return "—"
+            return f"%{v*100:.{n}f}" if pct else f"{v:,.{n}f}"
+        except Exception: return str(v)
+    st.markdown(f"**{pick}** · sinyal **{r.MotorSinyal}** · puan {fm(r.SinyalPuan,1)} · değerleme **{r.DegerlemeEtiket}** · makul değer {fm(r.get('MakulDeger'))} (güvenlik marjı %{fm(r.get('GuvenlikMarji'),1)})")
+    st.caption(r.Gerekce)
+    card = [
+        ("Değerleme", [("F/K", fm(r.FK, 1)), ("PD/DD", fm(r.PDDD)), ("PEG", fm(r.PEG)), ("FD/FAVÖK", fm(r.FDFAVOK, 1)), ("FD/Satış", fm(r.FDSatis)), ("PD/Satış", fm(r.PDSatis)), ("Temettü verimi", fm(r.TemettuVerim)), ("HBK (EPS)", fm(r.EPS)), ("Defter değeri/hisse", fm(r.BVPS)), ("Piyasa değeri (mn TL)", fm(r.PiyasaDeg / 1e6 if pd.notna(r.PiyasaDeg) else np.nan, 0))]),
+        ("Kârlılık ve büyüme", [("ROE", fm(r.ROEraw, 1, True)), ("ROA", fm(r.ROA, 1, True)), ("ROIC", fm(r.ROIC, 1, True)), ("Brüt marj", fm(r.BrutMarj, 1, True)), ("Faaliyet marjı", fm(r.FaalMarj, 1, True)), ("Net marj", fm(r.NetMarj, 1, True)), ("Gelir büyümesi", fm(r.Buyume, 1, True)), ("Kâr büyümesi", fm(r.KarBuyume, 1, True))]),
+        ("Borç ve nakit", [("Net borç/FAVÖK", fm(r.NetBorcFAVOK, 1)), ("Faiz karşılama", fm(r.FaizKarsilama, 1)), ("Cari oran", fm(r.CariOran)), ("Hızlı oran", fm(r.HizliOran)), ("Borç/özkaynak", fm(r.BorcOzkaynak, 0)), ("Nakit riski", str(r.Nakit)), ("Altman", fm(r.Altman)), ("Piotroski", fm(r.Piotroski, 0)), ("Beneish", fm(r.Beneish))]),
+        ("Teknik", [("Skor", fm(r.Skor, 0)), ("RSI", fm(r.RSI, 0)), ("ADX", fm(r.ADX, 0)), ("ATR %", fm(r.ATRyuzde)), ("Hacim oranı", fm(r.get("HacimOran"))), ("Beta", fm(r.Beta)), ("İşlem hacmi (mn TL)", fm(r.IslemHacmi, 0)), ("Sistem sinyali", str(r.Sinyal))]),
+    ]
+    for ttl, items in card:
+        st.markdown(f"**{ttl}**"); cs = st.columns(4)
+        for n_, (lab, val) in enumerate(items): cs[n_ % 4].metric(lab, val)
