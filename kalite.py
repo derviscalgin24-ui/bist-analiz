@@ -10,7 +10,7 @@ def _init():
 
 def needs_update(days=7):
     con = _init(); r = con.execute("SELECT MIN(updated), COUNT(*) FROM quality").fetchone()
-    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 4%'").fetchone()[0]; con.close()
+    old = con.execute("SELECT COUNT(*) FROM quality WHERE j NOT LIKE '%\"v\": 5%'").fetchone()[0]; con.close()
     return (not r[1]) or old > 0 or (time.time() - (r[0] or 0) > days * 86400)
 
 def _g(df, names, i=0):
@@ -133,7 +133,29 @@ def compute(sector, bs, fin, cf, info, fx=None):
     bvps_ = eq_ * mult / sh_ if ok_sh and pd.notna(eq_) else sc(info.get("bookValue"))
     cfo, fcf = sc(cfo), sc(fcf)
     return dict(**extra, ParaBirimi=ccy, Altman=az, AltmanBolge=abz, Piotroski=pf, Beneish=bm, BeneishDurum=bb, Nakit=nr, NakitNeden=nw, CFO=cfo, FCF=fcf, BorcDeg=dg,
-        Kalite=label(sector, abz, pf, bb), v=4, EPS=eps_, BVPS=bvps_, Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+        Kalite=label(sector, abz, pf, bb), v=5, EPS=eps_, BVPS=bvps_, Shares=info.get("sharesOutstanding"), Beta=info.get("beta"), ROEraw=info.get("returnOnEquity"), Payout=info.get("payoutRatio"), FK=info.get("trailingPE"), PDDD=info.get("priceToBook"), Buyume=bgr, KarBuyume=kgr)
+
+
+def _bp_ready(b):
+    if not b or b.get("bs") is None or b.get("fin") is None: return None
+    bs, fin, cf = b["bs"].copy(), b["fin"].copy(), (b["cf"].copy() if b.get("cf") is not None else None)
+    ta, rev = _g(bs, ["Total Assets"]), _g(fin, ["Total Revenue"])
+    if pd.isna(ta) or pd.isna(rev): return None
+    if "Total Liabilities Net Minority Interest" not in bs.index and "Stockholders Equity" in bs.index:
+        bs.loc["Total Liabilities Net Minority Interest"] = bs.loc["Total Assets"] - bs.loc["Stockholders Equity"]
+    if "EBITDA" not in fin.index and cf is not None and "EBIT" in fin.index and "Depreciation And Amortization" in cf.index:
+        fin.loc["EBITDA"] = fin.loc["EBIT"] + cf.loc["Depreciation And Amortization"].abs()
+    return bs, fin, cf
+
+def _bp_extras(res, bs, fin, info):
+    mc = info.get("marketCap"); debt, cash = _g(bs, ["Total Debt"]), _g(bs, ["Cash And Cash Equivalents"])
+    rev, ebitda = _g(fin, ["Total Revenue"]), _g(fin, ["EBITDA"])
+    if mc and pd.notna(mc):
+        if pd.notna(rev) and rev > 0:
+            res["PDSatis"] = mc / rev
+            if pd.notna(debt): res["FDSatis"] = (mc + debt - (0 if pd.isna(cash) else cash)) / rev
+        if pd.notna(ebitda) and ebitda > 0 and pd.notna(debt): res["FDFAVOK"] = (mc + debt - (0 if pd.isna(cash) else cash)) / ebitda
+    return res
 
 def update_quality(symbols=None, progress=None):
     symbols = symbols or E.fund_set(); con = _init(); fx = {}
@@ -145,16 +167,19 @@ def update_quality(symbols=None, progress=None):
             t = yf.Ticker(s + ".IS"); info = {}
             try: info = t.info or {}
             except Exception: pass
-            bs, fin, cf, kay = t.balance_sheet, t.financials, t.cashflow, "Yahoo"
-            poor = pd.isna(_g(fin, ["Total Revenue"])) or pd.isna(_g(bs, ["Total Assets"])) or pd.isna(_g(cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"]))
-            if poor:
-                try:
-                    b = B.fetch(s)
-                    if b and b["bs"] is not None and b["fin"] is not None:
-                        bs, fin, cf, kay = b["bs"], b["fin"], (b["cf"] if b["cf"] is not None else cf), "borsapy"
-                        info = {**{k_: v_ for k_, v_ in b["info"].items() if v_ is not None}, **{k_: v_ for k_, v_ in info.items() if v_ is not None}}
-                except Exception: pass
+            kay = "Yahoo"; bpk = None
+            try: bpk = B.fetch(s)
+            except Exception: bpk = None
+            rd = _bp_ready(bpk)
+            if rd is not None:
+                bs, fin, cf = rd; kay = "borsapy"
+                info = {**{k_: v_ for k_, v_ in (bpk.get("info") or {}).items() if v_ is not None}, **{k_: v_ for k_, v_ in info.items() if v_ is not None}}
+                info["financialCurrency"] = "TRY"
+                if cf is None: cf = t.cashflow
+            else:
+                bs, fin, cf = t.balance_sheet, t.financials, t.cashflow
             res = compute(E.sector_of(s), bs, fin, cf, info, fx); res["Kaynak"] = kay
+            if kay == "borsapy": res = _bp_extras(res, bs, fin, info)
             con.execute("INSERT OR REPLACE INTO quality VALUES(?,?,?)", (s, json.dumps(res, default=lambda o: None), time.time())); con.commit()
         except Exception: pass
         if progress: progress((i + 1) / len(symbols), s)
