@@ -379,8 +379,9 @@ with tabs[13]:
         except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
 
 with tabs[14]:
-    st.subheader("Teknik Radar: trend değişimi, uyumsuzluk, mum formasyonu ve vade okuması")
-    st.caption("Tüm evren kural tabanlı taranır: fiyat-gösterge uyumsuzluğu (RSI, MACD), mum formasyonları, trend değişimi işaretleri, destek/direnç, dip/tepe ve geçmiş oynaklığa göre olası fiyat bandı. Seçtiğin hisse için yakın, orta ve uzak vade okuması yapılır. Aday daraltma aracıdır, yatırım tavsiyesi değildir.")
+    import re as _re
+    st.subheader("Teknik Radar: tuzaklar, zarar kes, uyumsuzluk, mum formasyonu ve vade okuması")
+    st.caption("Tüm evren kural tabanlı taranır. Ayı/boğa tuzakları, zarar kes uyarıları, fiyat-gösterge uyumsuzluğu, mum formasyonları, trend değişimi ve yakın/orta/uzak vade okuması içerir. Aday daraltma ve risk yönetimi aracıdır, yatırım tavsiyesi değildir.")
     @st.cache_data(ttl=1800, show_spinner="Evren taranıyor...")
     def get_radar(): return RD.scan(list(S.Sembol))
     @st.cache_data(ttl=1800, show_spinner="Geçmiş performans hesaplanıyor...")
@@ -389,58 +390,124 @@ with tabs[14]:
     if R_.empty:
         st.info("Radar için yeterli fiyat verisi yok.")
     else:
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Boğa uyumsuzluğu", int(R_.Uyumsuzluk.str.contains("Boğa", na=False).sum())); m2.metric("Ayı uyumsuzluğu", int(R_.Uyumsuzluk.str.contains("Ayı", na=False).sum()))
-        m3.metric("Mum formasyonu olan", int((R_.nMum > 0).sum())); m4.metric("Trend değişimi işareti", int((R_.nOlay > 0).sum()))
-        f1, f2, f3 = st.columns(3)
-        ry = f1.multiselect("Yön", ["Yukarı", "Aşağı", "Belirsiz"], default=["Yukarı", "Aşağı"], key="ry")
-        rt = f2.multiselect("Tetikleyici", ["Uyumsuzluk", "Mum formasyonu", "Trend değişimi"], default=[], key="rt")
-        rh = f3.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="rh")
-        g1, g2 = st.columns(2)
-        rp = g1.slider("En az |radar puanı|", 0, 100, 30, key="rp"); rte = g2.slider("En az teyit (aynı yöndeki grup)", 0, 4, 2, key="rte")
-        X = R_[R_.Yon.isin(ry) & (R_.RadarPuan.abs() >= rp) & (R_.Teyit >= rte) & (R_.IslemHacmi.fillna(0) >= rh)]
-        if "Uyumsuzluk" in rt: X = X[X.nDiv > 0]
-        if "Mum formasyonu" in rt: X = X[X.nMum > 0]
-        if "Trend değişimi" in rt: X = X[X.nOlay > 0]
-        st.write(f"**{len(X)}** hisse listeleniyor")
-        cols_ = ["Sembol", "Fiyat", "RadarPuan", "Yon", "Sinyal", "Teyit", "Trend", "Uyumsuzluk", "Mum", "TrendDegisimi", "Destek", "Direnc", "SonDip", "SonTepe", "Alt1H", "Ust1H", "Alt1A", "Ust1A"]
-        st.dataframe(X.reindex(X.RadarPuan.abs().sort_values(ascending=False).index)[cols_], hide_index=True, use_container_width=True)
-        st.markdown("#### Hisse detayı: yakın, orta ve uzak vade okuması")
-        h1, h2 = st.columns([2, 1])
-        rs_ = h1.selectbox("Hisse", list(S.Sembol), key="radar_s")
-        fr_ = h2.radio("Grafik", ["Günlük (yakın vade)", "Haftalık (orta/uzak vade)"], key="radar_f")
-        try:
-            fig_, a_ = RD.chart(rs_, freq="W" if fr_.startswith("Haftalık") else "D")
-            st.plotly_chart(fig_, use_container_width=True, config=CFG)
-            d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
-            uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
-            cs_ = st.columns(3)
-            for col_, h_ in zip(cs_, uf_):
-                with col_:
-                    st.markdown(f"**{h_['ad']}**"); st.caption(h_["sure"])
-                    st.metric("Yön", h_["yon"], None if pd.isna(h_["puan"]) else f"{h_['puan']:+.0f} puan")
-                    st.markdown("Yukarı seviyeler: " + RD._fmt(h_["up"])); st.markdown("Aşağı seviyeler: " + RD._fmt(h_["dn"]))
-                    for n_ in h_["neden"][:6]: st.markdown(f"- {n_}")
-            st.markdown("#### 🧠 Analist yorumu (kural tabanlı)")
-            for t_ in RD.analist_notu(rs_, uf_, ek_, c0_): st.markdown(t_)
-            r1_, r2_ = ay_["range"]["1H"], ay_["range"]["1A"]
-            lv_ = pd.DataFrame({"Seviye": ["Son tepe", "Son dip", "Günlük 1 hafta bandı", "Günlük 1 ay bandı"],
-                                "Değer": [f"{ay_['sontepe']:.2f}", f"{ay_['sondip']:.2f}", f"{r1_[0]:.2f} – {r1_[1]:.2f}", f"{r2_[0]:.2f} – {r2_[1]:.2f}"]})
-            st.dataframe(lv_, hide_index=True, use_container_width=True)
-            with st.expander("📊 Bu hissede radar geçmişte nasıl çalıştı? (10 gün ileri getiri)"):
-                ge_ = get_gecmis(rs_)
-                if len(ge_): st.dataframe(ge_.rename(columns={"Gozlem": "Gözlem", "Ort_10G": "Ortalama %", "Medyan_10G": "Medyan %", "Pozitif_Orani": "Pozitif oranı %"}), hide_index=True, use_container_width=True)
-                st.caption("Gözlemler üst üste bindiği için gerçek bağımsız örnek sayısı daha azdır. Geçmiş performans geleceği garanti etmez; küçük örneklerde sonuçlar tesadüfi olabilir.")
-            st.markdown("#### 🤖 Yapay zeka yorumu (isteğe bağlı)")
-            key_ = None
-            try: key_ = st.secrets.get("OPENAI_API_KEY")
-            except Exception: key_ = None
-            if not key_: st.info("Bunu açmak için Streamlit uygulama ayarlarında Secrets bölümüne OPENAI_API_KEY ekle. Anahtar yokken yukarıdaki kural tabanlı analist yorumu çalışır.")
-            if st.button("Yapay zeka ile yorumlat", key="radar_ai", disabled=not key_):
-                try:
-                    with st.spinner("Yorum hazırlanıyor..."):
-                        mdl_ = st.secrets.get("OPENAI_MODEL", "gpt-4o-mini")
-                        st.markdown(RD.llm_yorum(RD.veri_paketi(rs_, uf_, ek_, c0_, get_gecmis(rs_)), key_, mdl_))
-                except Exception as ex_: st.error(f"Yapay zeka yorumu alınamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
-        except Exception as ex_: st.error(f"Radar detayı oluşturulamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Ayı tuzağı (gerçekleşen)", int(R_.Tuzak.str.contains("Ayı tuzağı \\(", na=False).sum())); m2.metric("Boğa tuzağı (gerçekleşen)", int(R_.Tuzak.str.contains("Boğa tuzağı \\(", na=False).sum()))
+        m3.metric("Tuzak riski uyarısı", int(R_.Tuzak.str.contains("riski", na=False).sum())); m4.metric("Boğa/ayı uyumsuzluğu", f"{int(R_.Uyumsuzluk.str.contains('Boğa', na=False).sum())} / {int(R_.Uyumsuzluk.str.contains('Ayı', na=False).sum())}")
+        m5.metric("Trend değişimi işareti", int((R_.nOlay > 0).sum()))
+        sub = st.tabs(["📋 Tarama", "🪤 Tuzaklar", "🛑 Zarar kes", "🔬 Derin tarama", "📈 Hisse detayı + yorum"])
+        with sub[0]:
+            f1, f2, f3 = st.columns(3)
+            ry = f1.multiselect("Yön", ["Yukarı", "Aşağı", "Belirsiz"], default=["Yukarı", "Aşağı"], key="ry")
+            rt = f2.multiselect("Tetikleyici", ["Uyumsuzluk", "Mum formasyonu", "Trend değişimi", "Tuzak"], default=[], key="rt")
+            rh = f3.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="rh")
+            g1, g2 = st.columns(2)
+            rp = g1.slider("En az |radar puanı|", 0, 100, 30, key="rp"); rte = g2.slider("En az teyit (aynı yöndeki grup)", 0, 5, 2, key="rte")
+            X = R_[R_.Yon.isin(ry) & (R_.RadarPuan.abs() >= rp) & (R_.Teyit >= rte) & (R_.IslemHacmi.fillna(0) >= rh)]
+            if "Uyumsuzluk" in rt: X = X[X.nDiv > 0]
+            if "Mum formasyonu" in rt: X = X[X.nMum > 0]
+            if "Trend değişimi" in rt: X = X[X.nOlay > 0]
+            if "Tuzak" in rt: X = X[X.nTuzak > 0]
+            st.write(f"**{len(X)}** hisse listeleniyor")
+            cols_ = ["Sembol", "Fiyat", "RadarPuan", "Yon", "Sinyal", "Teyit", "Trend", "Tuzak", "Uyumsuzluk", "Mum", "TrendDegisimi", "Destek", "Direnc", "StopYapi", "StopATR", "Alt1H", "Ust1H", "Alt1A", "Ust1A"]
+            st.dataframe(X.reindex(X.RadarPuan.abs().sort_values(ascending=False).index)[cols_], hide_index=True, use_container_width=True)
+        with sub[1]:
+            hm_ = R_[R_.IslemHacmi.fillna(0) >= st.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="th")]
+            tc_ = ["Sembol", "Fiyat", "Tuzak", "RadarPuan", "Yon", "Destek", "Direnc", "StopYapi", "RSI"]
+            st.markdown("#### 🟢 Ayı tuzağı: sahte destek kırılımı, olası yukarı dönüş")
+            bt_ = hm_[hm_.Tuzak.str.contains("Ayı tuzağı|Destek altı iğne", na=False)]
+            st.caption("Fiyat desteğin altına inip geri döndüyse ya da destek yakınında satış hacmi kuruyorsa listelenir. 'Riski' olanlar henüz gerçekleşmemiş, önceden uyarıdır.")
+            st.dataframe(bt_.sort_values("RadarPuan", ascending=False)[tc_], hide_index=True, use_container_width=True)
+            st.markdown("#### 🔴 Boğa tuzağı: sahte direnç kırılımı, olası aşağı dönüş")
+            ut_ = hm_[hm_.Tuzak.str.contains("Boğa tuzağı|Direnç üstü iğne", na=False)]
+            st.caption("Fiyat direncin üstüne çıkıp geri döndüyse ya da kırılım hacimsizse listelenir. Bu hisselerde yeni alım yerine zarar kes disiplini öne çıkar.")
+            st.dataframe(ut_.sort_values("RadarPuan")[tc_], hide_index=True, use_container_width=True)
+        with sub[2]:
+            st.markdown("#### Pozisyonlarım için zarar kes uyarıları")
+            st.caption("Her satıra 'SEMBOL MALIYET' yaz (örnek: THYAO 285.50). Kalıcı olması için bu metni Streamlit Secrets bölümüne POZISYONLAR = \"THYAO 285.5\\nASELS 150\" olarak ekleyebilirsin; aksi halde uygulama yeniden başladığında silinir.")
+            try: dflt_ = str(st.secrets.get("POZISYONLAR", ""))
+            except Exception: dflt_ = ""
+            try:
+                con_ = RD.E.db(); pf_ = pd.read_sql("SELECT symbol, cost FROM portfolio", con_); con_.close()
+                dflt_ = (dflt_ + "\n" if dflt_ else "") + "\n".join(f"{x.symbol} {x.cost}" for x in pf_.itertuples())
+            except Exception: pass
+            txt_ = st.text_area("Pozisyonlar", dflt_, height=120, key="poz")
+            mz_ = st.slider("Maliyete göre en fazla kabul edilen zarar (%)", 3, 25, 8, key="mz") / 100
+            pos_ = []
+            for ln_ in txt_.splitlines():
+                p_ = _re.split(r"[\s;]+", ln_.strip())
+                if len(p_) >= 2:
+                    try: pos_.append((p_[0].upper().replace(".IS", ""), float(p_[1].replace(",", "."))))
+                    except Exception: pass
+            if pos_:
+                rows_ = [x for x in (RD.pozisyon_durum(s_, c_, mz_) for s_, c_ in pos_) if x]
+                if rows_:
+                    PZ_ = pd.DataFrame(rows_)
+                    for x in rows_:
+                        if x["Durum"].startswith("🔴"): st.error(f"{x['Sembol']}: ZARAR KES UYARISI. {x['Neden']}. Kapanış {x['Fiyat']}, yapı stopu {x['YapiStop']}.")
+                        elif x["Durum"].startswith("🟡"): st.warning(f"{x['Sembol']}: Dikkat. {x['Neden']}.")
+                    st.dataframe(PZ_, hide_index=True, use_container_width=True)
+            else: st.info("Henüz pozisyon girmedin.")
+            st.markdown("#### Evrende yapı stopu / destek kırılımı olanlar")
+            ks_ = R_[R_.TrendDegisimi.str.contains("son dip", na=False) & (R_.IslemHacmi.fillna(0) >= 10)]
+            st.caption("Son dip kırılmış hisseler: bu hisseleri tutuyorsan yapı bozulmuş demektir.")
+            st.dataframe(ks_[["Sembol", "Fiyat", "RadarPuan", "TrendDegisimi", "StopYapi", "StopATR", "Destek"]], hide_index=True, use_container_width=True)
+            st.caption("Stop seviyeleri risk yönetimi referanslarıdır; garanti değildir. Gap açılışlarında gerçekleşen çıkış fiyatı stoptan farklı olabilir.")
+        with sub[3]:
+            st.markdown("#### Derin tarama: üç vade + tuzak + hacim + göreceli güç")
+            st.caption("Her hisse için yakın, orta ve uzak vade okuması, vade uyumu, hacim teyidi, sıkışma, getiri/risk ve göreceli güç hesaplanır. İlk çalıştırma birkaç dakika sürebilir; sonuç 30 dakika saklanır.")
+            if st.button("🔬 Derin taramayı başlat", key="dt_go") or "dt_df" in st.session_state:
+                if "dt_df" not in st.session_state or st.session_state.get("dt_run"):
+                    bar_ = st.progress(0.0, "Derin tarama...")
+                    st.session_state.dt_df = RD.derin_tarama(list(S.Sembol), R_, progress=lambda p, s: bar_.progress(p, f"Taranıyor: {s}")); bar_.empty(); st.session_state.dt_run = False
+                DT_ = st.session_state.dt_df
+                q1, q2, q3 = st.columns(3)
+                hz_ = q1.multiselect("Vade uyumu", ["3/3 yukarı", "2/3 yukarı", "Karışık", "2/3 aşağı", "3/3 aşağı"], default=["3/3 yukarı"], key="dt_hz")
+                hv_ = q2.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="dt_h"); tz_ = q3.checkbox("Sadece tuzak/dönüş sinyali olanlar", key="dt_t")
+                Y_ = DT_[DT_.Hizalama.isin(hz_) & (DT_.IslemHacmi.fillna(0) >= hv_)]
+                if tz_: Y_ = Y_[Y_.Tuzak != ""]
+                st.write(f"**{len(Y_)}** hisse")
+                st.dataframe(Y_.sort_values("RadarPuan", ascending=False), hide_index=True, use_container_width=True)
+                st.caption("Hacim 'Teyitli': son 20 günde fiyat yönü OBV ile aynı. Sıkışma: Bollinger bandı yıllık aralığın en dar %20'sinde. Göreceli güç: son 3 ay getirisinin evren içindeki yüzdelik sırası.")
+                if st.button("Taramayı yenile", key="dt_re"): st.session_state.dt_run = True; st.rerun()
+        with sub[4]:
+            h1, h2 = st.columns([2, 1])
+            rs_ = h1.selectbox("Hisse", list(S.Sembol), key="radar_s")
+            fr_ = h2.radio("Grafik", ["Günlük (yakın vade)", "Haftalık (orta/uzak vade)"], key="radar_f")
+            try:
+                fig_, a_ = RD.chart(rs_, freq="W" if fr_.startswith("Haftalık") else "D")
+                st.plotly_chart(fig_, use_container_width=True, config=CFG)
+                d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
+                uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
+                for tp_ in ay_["traps"]:
+                    (st.success if tp_["yon"] > 0 else st.error)(f"{tp_['tip']}: {tp_['ack']}")
+                sp_ = ay_["stops"]; z1, z2, z3 = st.columns(3)
+                z1.metric("Yapı stopu", f"{sp_['yapi']:.2f}"); z2.metric("2 ATR stopu", f"{sp_['atr']:.2f}"); z3.metric("İz süren stop", f"{sp_['trailing']:.2f}")
+                cs_ = st.columns(3)
+                for col_, h_ in zip(cs_, uf_):
+                    with col_:
+                        st.markdown(f"**{h_['ad']}**"); st.caption(h_["sure"])
+                        st.metric("Yön", h_["yon"], None if pd.isna(h_["puan"]) else f"{h_['puan']:+.0f} puan")
+                        st.markdown("Yukarı seviyeler: " + RD._fmt(h_["up"])); st.markdown("Aşağı seviyeler: " + RD._fmt(h_["dn"]))
+                        for n_ in h_["neden"][:6]: st.markdown(f"- {n_}")
+                st.markdown("#### 🧠 Analist yorumu (kural tabanlı)")
+                for t_ in RD.analist_notu(rs_, uf_, ek_, c0_): st.markdown(t_)
+                for t_ in RD.explain(rs_, ay_)[1:]: st.markdown(t_)
+                with st.expander("📊 Bu hissede radar geçmişte nasıl çalıştı? (10 gün ileri getiri)"):
+                    ge_ = get_gecmis(rs_)
+                    if len(ge_): st.dataframe(ge_.rename(columns={"Gozlem": "Gözlem", "Ort_10G": "Ortalama %", "Medyan_10G": "Medyan %", "Pozitif_Orani": "Pozitif oranı %"}), hide_index=True, use_container_width=True)
+                    st.caption("Gözlemler üst üste bindiği için gerçek bağımsız örnek sayısı daha azdır. Geçmiş performans geleceği garanti etmez.")
+                st.markdown("#### 🤖 Yapay zeka yorumu (ücretsiz: Google Gemini)")
+                try: gk_ = st.secrets.get("GEMINI_API_KEY"); ok_ = st.secrets.get("OPENAI_API_KEY")
+                except Exception: gk_ = None; ok_ = None
+                if not gk_ and not ok_:
+                    st.info("Ücretsiz kurulum: aistudio.google.com adresinden Google hesabınla 'Get API key' ile anahtar al. Sonra Streamlit'te uygulamanın Settings → Secrets bölümüne şunu yaz: GEMINI_API_KEY = \"anahtarın\". Kaydedince bu düğme açılır.")
+                if st.button("Yapay zeka ile derin yorum", key="radar_ai", disabled=not (gk_ or ok_)):
+                    try:
+                        with st.spinner("Yorum hazırlanıyor..."):
+                            pk_ = RD.veri_paketi(rs_, uf_, ek_, c0_, get_gecmis(rs_), ay_, RD.evren_ozeti(R_))
+                            if gk_: tx_, md_ = RD.gemini_yorum(pk_, gk_, st.secrets.get("GEMINI_MODEL")); st.caption(f"Model: {md_}")
+                            else: tx_ = RD.llm_yorum(pk_, ok_, st.secrets.get("OPENAI_MODEL", "gpt-4o-mini"))
+                            st.markdown(tx_)
+                    except Exception as ex_: st.error(f"Yapay zeka yorumu alınamadı: {type(ex_).__name__}: {str(ex_)[:300]}")
+            except Exception as ex_: st.error(f"Radar detayı oluşturulamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
         st.caption("Bantlar son 60 günün oynaklığına göre yaklaşık %68 olasılıklı aralıklardır; yön tahmini ya da hedef fiyat değildir. Kural tabanlı puanlama hatalı sinyal üretebilir.")

@@ -107,6 +107,62 @@ def _events(d, hi, lo):
         if c[-1] < lv and c[-4] >= lv: ev.append(dict(ad=f"Yapı kırılımı: son dip {lv:.2f} kırıldı", yon=-1, w=1.5, lag=0))
     return ev
 
+
+def _traps(d, hi, lo, dv):
+    n = len(d); c = d.close.to_numpy(float); h = d.high.to_numpy(float); l = d.low.to_numpy(float); o = d.open.to_numpy(float); v = d.volume.to_numpy(float)
+    vm = d.volma.to_numpy(float); out = []
+    lv = [p for p, k in E.levels(d) if k >= 2]
+    sup = sorted(set(round(p, 4) for p in lv)); res = sup
+    volr = lambda i: v[i] / vm[i] if np.isfinite(vm[i]) and vm[i] > 0 else 1.0
+    bt = None
+    for L in sup:
+        for k in range(n - 6, n - 1):
+            if c[k] < L * 0.99 and c[k - 1] > L * 0.99 and c[max(0, k - 12):k].max() > L * 1.01 and c[-1] > L * 1.002:
+                w = 2.0 + (0.5 if volr(n - 1) > 1.2 else 0) + (0.3 if c[-1] > o[-1] else 0) + (0.3 if any(i["yon"] > 0 for i in dv) else 0)
+                if bt is None or k > bt[1]: bt = (L, k, w)
+    if bt:
+        L, k, w = bt
+        out.append(dict(tip="Ayı tuzağı (gerçekleşti)", yon=1, w=w, seviye=L, idx=k, ack=f"Fiyat {L:.2f} desteğinin altına kapanışla indi, {n-1-k} gün içinde desteğin üstüne döndü: satış kırılımı sahte çıktı, yukarı yönlü dönüş sinyali olabilir."))
+    if not bt:
+        for L in sup:
+            for k in range(n - 3, n):
+                rg = h[k] - l[k]
+                if rg > 0 and l[k] < L * 0.995 and c[k] >= L and (c[k] - l[k]) > 0.6 * rg:
+                    out.append(dict(tip="Destek altı iğne (ayı tuzağı olasılığı)", yon=1, w=1.0, seviye=L, idx=k, ack=f"{L:.2f} desteğinin altına iğne atıldı ama kapanış desteğin üstünde: satıcılar tutunamadı.")); break
+            if out: break
+    ut = None
+    for R in res:
+        for k in range(n - 6, n - 1):
+            if c[k] > R * 1.01 and c[k - 1] < R * 1.01 and c[max(0, k - 12):k].max() < R * 1.02 and c[-1] < R * 0.998:
+                w = 2.0 + (0.5 if volr(k) < 0.9 else 0) + (0.3 if c[-1] < o[-1] else 0) + (0.3 if any(i["yon"] < 0 for i in dv) else 0)
+                if ut is None or k > ut[1]: ut = (R, k, w)
+    if ut:
+        R, k, w = ut
+        out.append(dict(tip="Boğa tuzağı (gerçekleşti)", yon=-1, w=w, seviye=R, idx=k, ack=f"Fiyat {R:.2f} direncinin üstüne çıkıp {n-1-k} gün içinde altına döndü: yukarı kırılım başarısız oldu, alıcılar tuzağa düşmüş olabilir."))
+    else:
+        for R in res:
+            for k in range(n - 3, n):
+                rg = h[k] - l[k]
+                if rg > 0 and h[k] > R * 1.005 and c[k] < R and (h[k] - max(o[k], c[k])) > 0.6 * rg:
+                    out.append(dict(tip="Direnç üstü iğne (boğa tuzağı olasılığı)", yon=-1, w=1.0, seviye=R, idx=k, ack=f"{R:.2f} direncinin üstüne iğne atıldı ama kapanış direncin altında: alıcılar tutunamadı.")); break
+            if len(out) and out[-1]["yon"] < 0: break
+    c0 = c[-1]; r3 = float(np.nanmean([volr(i) for i in range(n - 3, n)]))
+    below = [L for L in sup if L < c0 and c0 / L - 1 < 0.02]
+    if below and not bt and (d.rsi.iloc[-1] < 38 or any(i["yon"] > 0 for i in dv)) and r3 < 0.9:
+        L = max(below); out.append(dict(tip="Ayı tuzağı riski (önceden uyarı)", yon=1, w=0.7, seviye=L, idx=n - 1, ack=f"Fiyat {L:.2f} desteğine çok yakın, momentum zayıflıyor ve satış hacmi kuruyor. Destek kırılırsa bu sahte kırılım (ayı tuzağı) olabilir; kapanışla teyit beklemek gerekir."))
+    br = [R for R in res if c0 > R * 1.003 and c0 < R * 1.04 and c[max(0, n - 6):].min() < R * 1.0 + 1e-9 and c[-6:-1].min() < R]
+    if br and not ut and r3 < 1.0:
+        R = min(br); out.append(dict(tip="Boğa tuzağı riski (hacimsiz kırılım)", yon=-1, w=0.7, seviye=R, idx=n - 1, ack=f"Fiyat {R:.2f} direncini yeni aştı ama kırılım hacimle desteklenmiyor. Fiyat dirence geri dönerse boğa tuzağı olur."))
+    near = [R for R in res if R > c0 and R / c0 - 1 < 0.02]
+    if near and not ut and not br and (d.rsi.iloc[-1] > 68 or any(i["yon"] < 0 for i in dv)):
+        R = min(near); out.append(dict(tip="Boğa tuzağı riski (dirence yakın, momentum zayıf)", yon=-1, w=0.7, seviye=R, idx=n - 1, ack=f"Fiyat {R:.2f} direncine yakın ve momentum zayıflıyor. Kırılım gelirse hacim teyidi aranmalı."))
+    return out[:4]
+
+def _stops(d, sup, lo):
+    c0 = float(d.close.iloc[-1]); a = float(d.atr.iloc[-1]); atr_s = c0 - 2 * a; ch = float(d.high.tail(22).max()) - 3 * a
+    cand = [p * 0.99 for p, k in sup if p < c0]; yapi = max(cand) if cand else (float(d.low.iloc[lo[-1]]) * 0.99 if lo and d.low.iloc[lo[-1]] < c0 else atr_s)
+    return dict(atr=atr_s, trailing=ch, yapi=yapi)
+
 def analyze(d, hz=(5, 21)):
     n = len(d); c = d.close.to_numpy(float); hgh, low = d.high.to_numpy(float), d.low.to_numpy(float)
     hi, lo = swings(hgh, low)
@@ -118,19 +174,20 @@ def analyze(d, hz=(5, 21)):
     x = d.iloc[-1]
     ema_w = 1.0 if x.ema20 > x.ema50 > x.ema200 else -1.0 if x.ema20 < x.ema50 < x.ema200 else 0.0
     dv, cd, ev = _div(d, hi, lo), _candles(d), _events(d, hi, lo)
-    sup, res = E.sr(d)
+    sup, res = E.sr(d); tz = _traps(d, hi, lo, dv); stops = _stops(d, sup, lo)
     c0 = float(c[-1]); ns = sup[0][0] if sup else np.nan; nr = res[0][0] if res else np.nan
     lvl_w = 0.0; lvl_t = []
     if pd.notna(ns) and (c0 / ns - 1) < 0.02: lvl_w += 0.5; lvl_t.append(f"Fiyat desteğe yakın ({ns:.2f})")
     if pd.notna(nr) and (nr / c0 - 1) < 0.02: lvl_w -= 0.5; lvl_t.append(f"Fiyat dirence yakın ({nr:.2f})")
     rsi_w = 0.5 if x.rsi < 30 else -0.5 if x.rsi > 70 else 0.0
     sd = sum(i["yon"] * i["w"] for i in dv); sc = float(np.clip(sum(i["yon"] * i["w"] for i in cd), -2.5, 2.5)); se = float(np.clip(sum(i["yon"] * i["w"] for i in ev), -3.0, 3.0))
-    raw = st_w + ema_w + float(np.clip(sd, -3.5, 3.5)) + sc + se + lvl_w + rsi_w
+    stz = float(np.clip(sum(i["yon"] * i["w"] for i in tz), -3.0, 3.0))
+    raw = st_w + ema_w + float(np.clip(sd, -3.5, 3.5)) + sc + se + stz + lvl_w + rsi_w
     puan = float(np.clip(raw / 8 * 100, -100, 100))
-    yonler = [np.sign(v) for v in (st_w + ema_w, sd, sc, se) if v != 0]
+    yonler = [np.sign(v) for v in (st_w + ema_w, sd, sc, se, stz) if v != 0]
     ref = np.sign(puan) if puan != 0 else 0
     teyit = sum(1 for v in yonler if v == ref) if ref else 0
-    grp = sum(1 for v in (sd, sc, se) if v != 0)
+    grp = sum(1 for v in (sd, sc, se, stz) if v != 0)
     yon = "Yukarı" if puan >= 30 else "Aşağı" if puan <= -30 else "Belirsiz"
     trend_yon = np.sign(st_w + ema_w)
     if yon == "Belirsiz": sinyal = "Net sinyal yok"
@@ -143,15 +200,17 @@ def analyze(d, hz=(5, 21)):
         rg[nm] = (c0 * float(np.exp(-sig * np.sqrt(h))), c0 * float(np.exp(sig * np.sqrt(h)))) if np.isfinite(sig) else (np.nan, np.nan)
     sondip = float(low[lo[-1]]) if lo else np.nan; sontepe = float(hgh[hi[-1]]) if hi else np.nan
     return dict(puan=puan, yon=yon, sinyal=sinyal, teyit=teyit, state=state, div=dv, candles=cd, events=ev, lvl=lvl_t, sup=sup, res=res,
-                hi=hi, lo=lo, range=rg, sigma=sig, sondip=sondip, sontepe=sontepe, close=c0, rsi=float(x.rsi), adx=float(x.adx))
+                traps=tz, stops=stops, hi=hi, lo=lo, range=rg, sigma=sig, sondip=sondip, sontepe=sontepe, close=c0, rsi=float(x.rsi), adx=float(x.adx))
 
 def explain(sym, a):
     p = [f"**{sym}**: {a['state']}. Güncel radar puanı {a['puan']:+.0f} (−100 aşağı, +100 yukarı); yön **{a['yon']}**, durum: {a['sinyal']}."]
     if a["div"]: p.append("Uyumsuzluk: " + " ".join(i["tip"] + " – " + i["ack"] for i in a["div"]))
     if a["candles"]: p.append("Mum formasyonu: " + ", ".join(f"{i['ad']} ({'bugün' if i['lag'] == 0 else 'dün'})" for i in a["candles"]) + ".")
+    if a["traps"]: p.append("Tuzak analizi: " + " ".join(i["tip"] + " – " + i["ack"] for i in a["traps"]))
     if a["events"]: p.append("Trend değişimi işaretleri: " + "; ".join(i["ad"] for i in a["events"]) + ".")
     if a["lvl"]: p.append("; ".join(a["lvl"]) + ".")
-    if not (a["div"] or a["candles"] or a["events"]): p.append("Bugün belirgin bir uyumsuzluk, mum formasyonu ya da trend değişimi tespit edilmedi.")
+    sp = a["stops"]; p.append(f"Zarar kes referansları: yapı stopu {sp['yapi']:.2f}, 2 ATR stopu {sp['atr']:.2f}, iz süren (trailing) stop {sp['trailing']:.2f}. Kapanış yapı stopunun altına inerse mevcut yükseliş senaryosu bozulur.")
+    if not (a["div"] or a["candles"] or a["events"] or a["traps"]): p.append("Bugün belirgin bir uyumsuzluk, mum formasyonu ya da trend değişimi tespit edilmedi.")
     r1, r2 = a["range"]["1H"], a["range"]["1A"]
     if np.isfinite(r1[0]): p.append(f"Geçmiş oynaklığa göre yaklaşık %68'lik aralık: 1 hafta {r1[0]:.2f} – {r1[1]:.2f}, 1 ay {r2[0]:.2f} – {r2[1]:.2f}. Bu istatistiksel bir bant, tahmin değildir.")
     return p
@@ -170,7 +229,7 @@ def scan(symbols):
                 Destek=round(sd, 2) if pd.notna(sd) else np.nan, Direnc=round(rd, 2) if pd.notna(rd) else np.nan, SonDip=round(a["sondip"], 2), SonTepe=round(a["sontepe"], 2),
                 Alt1H=round(r1[0], 2), Ust1H=round(r1[1], 2), Alt1A=round(r2[0], 2), Ust1A=round(r2[1], 2), RSI=round(a["rsi"], 0),
                 IslemHacmi=round(float(d.volma.iloc[-1] * d.close.iloc[-1] / 1e6), 1) if pd.notna(d.volma.iloc[-1]) else np.nan,
-                nDiv=len(a["div"]), nMum=len(a["candles"]), nOlay=len(a["events"]), Getiri3A=float(d.close.iloc[-1] / d.close.iloc[-64] - 1) if len(d) > 64 else np.nan))
+                Tuzak="; ".join(i["tip"] for i in a["traps"]), TuzakYon=int(np.sign(sum(i["yon"] * i["w"] for i in a["traps"]))) if a["traps"] else 0, StopYapi=round(a["stops"]["yapi"], 2), StopATR=round(a["stops"]["atr"], 2), nTuzak=len(a["traps"]), nDiv=len(a["div"]), nMum=len(a["candles"]), nOlay=len(a["events"]), Getiri3A=float(d.close.iloc[-1] / d.close.iloc[-64] - 1) if len(d) > 64 else np.nan))
         except Exception:
             continue
     return pd.DataFrame(rows)
@@ -201,6 +260,12 @@ def chart(sym, bars=130, freq="D"):
     for cd in a["candles"]:
         j = cd["idx"]; col = "#00e676" if cd["yon"] > 0 else "#ff1744" if cd["yon"] < 0 else "#bdbdbd"
         fig.add_scatter(x=[d.index[j]], y=[d.high.iloc[j] * 1.02], mode="markers+text", text=[cd["ad"]], textposition="top center", textfont=dict(size=10, color=col), marker=dict(size=7, color=col), showlegend=False, row=1, col=1)
+    for tp in a["traps"]:
+        if tp["idx"] >= s0 and tp["idx"] < n:
+            col = "#00e676" if tp["yon"] > 0 else "#ff1744"; j = tp["idx"]
+            fig.add_hline(y=tp["seviye"], line=dict(color=col, dash="dot", width=1), row=1, col=1)
+            fig.add_scatter(x=[d.index[j]], y=[d.low.iloc[j] * 0.97 if tp["yon"] > 0 else d.high.iloc[j] * 1.03], mode="markers+text", text=[tp["tip"].split(" (")[0]], textposition="bottom center" if tp["yon"] > 0 else "top center",
+                            marker=dict(symbol="star", size=13, color=col), textfont=dict(size=10, color=col), showlegend=False, row=1, col=1)
     last = ix[-1]; end = last + ahead; r1, r2 = a["range"]["1H"], a["range"]["1A"]
     if np.isfinite(r2[0]):
         fig.add_shape(type="rect", x0=last, x1=end, y0=r2[0], y1=r2[1], fillcolor="rgba(120,120,255,0.08)", line=dict(color="rgba(120,120,255,0.5)", dash="dot", width=1), row=1, col=1)
@@ -346,8 +411,11 @@ def analist_notu(sym, uf, ek, c0):
     out.append("**Analist notları:** " + "; ".join(n) + ".")
     return out
 
-def veri_paketi(sym, uf, ek, c0, ge):
+def veri_paketi(sym, uf, ek, c0, ge, ay=None, ozet=""):
     L = [f"Hisse: {sym}; son fiyat {c0:.2f} TL."]
+    if ay is not None:
+        L.append("Tuzaklar: " + ("; ".join(i["tip"] + " @" + f"{i['seviye']:.2f}" for i in ay["traps"]) or "yok") + f". Zarar kes referansları: yapı {ay['stops']['yapi']:.2f}, 2ATR {ay['stops']['atr']:.2f}, iz süren {ay['stops']['trailing']:.2f}.")
+    if ozet: L.append(ozet)
     for h in uf: L.append(f"{h['ad']} ({h['sure']}): yön={h['yon']}, puan={h['puan'] if pd.isna(h['puan']) else round(h['puan'])}; gerekçeler={'; '.join(h['neden'][:8])}; yukarı seviyeler={_fmt(h['up'])}; aşağı seviyeler={_fmt(h['dn'])}")
     L.append(f"Hacim: {ek['hacim']}. Oynaklık: {ek['oynaklik']}. ATR%={ek['atr']:.1f}. Getiri/risk={ek['rr'] if pd.isna(ek['rr']) else round(ek['rr'], 2)}. Göreceli güç yüzdelik={ek['rs'] if pd.isna(ek['rs']) else round(ek['rs'])}.")
     if ge is not None and len(ge): L.append("Geçmiş radar performansı (10 gün ileri): " + "; ".join(f"{r.Durum}: n={r.Gozlem}, medyan %{r.Medyan_10G}, pozitif oranı %{r.Pozitif_Orani}" for r in ge.itertuples()))
@@ -360,3 +428,85 @@ def llm_yorum(paket, anahtar, model="gpt-4o-mini"):
     cl = OpenAI(api_key=anahtar)
     rsp = cl.chat.completions.create(model=model, messages=[{"role": "system", "content": sis}, {"role": "user", "content": paket}], temperature=0.3, max_tokens=900)
     return rsp.choices[0].message.content
+
+
+def derin_tarama(symbols, R_=None, progress=None):
+    rows = []; N = len(symbols)
+    for k, s in enumerate(symbols):
+        try:
+            df = E.prices(s)
+            if len(df) < 150: continue
+            d = E.indicators(df); uf, ay = ufuklar(d); ek = ekstra(d, R_)
+            ys = [h["yon"] for h in uf]; dv_ = [h for h in uf if pd.notna(h["puan"])]
+            yk = [h["yon"] for h in dv_ if h["yon"] in ("Yukarı", "Aşağı")]
+            hiz = "3/3 yukarı" if len(dv_) == 3 and ys.count("Yukarı") == 3 else "3/3 aşağı" if len(dv_) == 3 and ys.count("Aşağı") == 3 else "2/3 yukarı" if yk.count("Yukarı") == 2 else "2/3 aşağı" if yk.count("Aşağı") == 2 else "Karışık"
+            rows.append(dict(Sembol=s, Fiyat=round(ay["close"], 2), Yakin=uf[0]["yon"], YakinPuan=round(uf[0]["puan"]), Orta=uf[1]["yon"], OrtaPuan=None if pd.isna(uf[1]["puan"]) else round(uf[1]["puan"]),
+                Uzak=uf[2]["yon"], UzakPuan=None if pd.isna(uf[2]["puan"]) else round(uf[2]["puan"]), Hizalama=hiz, RadarPuan=round(ay["puan"]), Tuzak="; ".join(i["tip"] for i in ay["traps"]),
+                TuzakYon=int(np.sign(sum(i["yon"] * i["w"] for i in ay["traps"]))) if ay["traps"] else 0, Hacim="Teyitli" if ek["hacim"].startswith("Hacim fiyat") else "Uyumsuz", Sikisma=ek["oynaklik"].startswith("Bollinger bandı çok dar"),
+                GetiriRisk=None if pd.isna(ek["rr"]) else round(ek["rr"], 1), GoreceliGuc=None if pd.isna(ek["rs"]) else round(ek["rs"]), StopYapi=round(ay["stops"]["yapi"], 2), StopATR=round(ay["stops"]["atr"], 2),
+                IslemHacmi=round(float(d.volma.iloc[-1] * d.close.iloc[-1] / 1e6), 1) if pd.notna(d.volma.iloc[-1]) else np.nan))
+        except Exception:
+            pass
+        if progress and k % 10 == 0: progress((k + 1) / N, s)
+    return pd.DataFrame(rows)
+
+def pozisyon_durum(sym, maliyet, max_zarar=0.08):
+    df = E.prices(sym)
+    if len(df) < 120: return None
+    d = E.indicators(df); a = analyze(d); c0 = float(d.close.iloc[-1]); st_ = a["stops"]; kz = c0 / maliyet - 1 if maliyet else np.nan
+    kirmizi, sari = [], []
+    if c0 < st_["yapi"]: kirmizi.append(f"Kapanış yapı stopunun ({st_['yapi']:.2f}) altında")
+    if pd.notna(kz) and kz <= -max_zarar: kirmizi.append(f"Maliyete göre %{kz*100:.1f} zarar, sınır %{max_zarar*100:.0f}")
+    if any(i["tip"].startswith("Boğa tuzağı (") for i in a["traps"]): kirmizi.append("Boğa tuzağı gerçekleşti")
+    if a["puan"] <= -50 and "Düşen" in a["state"]: kirmizi.append(f"Radar puanı {a['puan']:+.0f} ve düşen trend")
+    if c0 < st_["trailing"]: sari.append(f"Fiyat iz süren stopun ({st_['trailing']:.2f}) altında")
+    if st_["yapi"] <= c0 < st_["yapi"] * 1.03: sari.append("Fiyat yapı stopuna %3'ten yakın")
+    if a["puan"] <= -25: sari.append(f"Radar puanı {a['puan']:+.0f}")
+    for i in a["div"] + a["candles"] + a["traps"]:
+        if i["yon"] < 0 and (i.get("lag", 0) == 0): sari.append(i.get("tip", i.get("ad")))
+    durum = "🔴 Zarar kes uyarısı" if kirmizi else "🟡 Dikkat" if sari else "🟢 Normal"
+    return dict(Sembol=sym, Maliyet=maliyet, Fiyat=round(c0, 2), KarZarar=round(kz * 100, 1) if pd.notna(kz) else np.nan, Durum=durum, YapiStop=round(st_["yapi"], 2), ATRStop=round(st_["atr"], 2),
+                IzStop=round(st_["trailing"], 2), RadarPuan=round(a["puan"]), Neden="; ".join(kirmizi + sari) if (kirmizi or sari) else "Stop seviyeleri üstünde, bearish tetikleyici yok")
+
+def evren_ozeti(R_, DT=None):
+    if R_ is None or R_.empty: return ""
+    t = f"Evren: {len(R_)} hisse tarandı. Yukarı yönlü: {int((R_.Yon == 'Yukarı').sum())}, aşağı yönlü: {int((R_.Yon == 'Aşağı').sum())}, belirsiz: {int((R_.Yon == 'Belirsiz').sum())}. "
+    t += f"Ayı tuzağı gerçekleşen: {int(R_.Tuzak.str.contains('Ayı tuzağı \\(', na=False).sum())}; boğa tuzağı gerçekleşen: {int(R_.Tuzak.str.contains('Boğa tuzağı \\(', na=False).sum())}. "
+    t += f"Boğa uyumsuzluğu: {int(R_.Uyumsuzluk.str.contains('Boğa', na=False).sum())}, ayı uyumsuzluğu: {int(R_.Uyumsuzluk.str.contains('Ayı', na=False).sum())}."
+    return t
+
+def gemini_yorum(paket, anahtar, model=None):
+    import requests
+    base = "https://generativelanguage.googleapis.com/v1beta"; hdr = {"x-goog-api-key": anahtar, "Content-Type": "application/json"}
+    adaylar = [model] if model else []
+    try:
+        rr = requests.get(base + "/models", headers=hdr, params={"pageSize": 200}, timeout=20).json()
+        ms = []
+        for m in rr.get("models", []):
+            nm = m.get("name", "").replace("models/", "")
+            if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in nm and not any(x in nm for x in ("tts", "live", "image", "omni", "audio", "native", "embedding", "robotics", "computer", "exp")):
+                ms.append(nm)
+        adaylar += sorted(sorted(set(ms), reverse=True), key=lambda x: ("lite" in x) + ("preview" in x))[:4]
+    except Exception:
+        pass
+    adaylar += ["gemini-3.6-flash", "gemini-2.5-flash"]
+    sis = ("Sen deneyimli bir teknik analistsin. Sadece verilen verileri kullan, veri uydurma. Türkçe yaz. Yakın (1-4 hafta), orta (1-3 ay) ve uzak (6-12 ay) vade için ayrı ayrı grafik okuması yap; her vade için ana senaryo, "
+           "alternatif senaryo ve geçersizlik seviyesini ver. Tuzak (ayı/boğa tuzağı) bulgularını ve zarar kes referanslarını mutlaka yorumla; çelişen sinyalleri ve verinin sınırlarını belirt. Yatırım tavsiyesi, al/sat çağrısı veya kesin fiyat hedefi verme; "
+           "zarar kes seviyeleri risk yönetimi referansıdır. Enflasyonun (~%30) nominal getirileri şişirdiğini hatırla. En fazla 400 kelime.")
+    govde = {"systemInstruction": {"parts": [{"text": sis}]}, "contents": [{"role": "user", "parts": [{"text": paket}]}], "generationConfig": {"temperature": 0.3, "maxOutputTokens": 1800}}
+    son = "model bulunamadı"
+    for m in dict.fromkeys(adaylar):
+        try:
+            rp = requests.post(f"{base}/models/{m}:generateContent", headers=hdr, json=govde, timeout=60)
+            if rp.status_code == 200:
+                cs = rp.json().get("candidates", [])
+                if cs:
+                    tx = "".join(p.get("text", "") for p in cs[0].get("content", {}).get("parts", []))
+                    if tx.strip(): return tx, m
+                son = f"{m}: boş yanıt"
+            else:
+                son = f"{m}: HTTP {rp.status_code} {rp.text[:160]}"
+                if rp.status_code in (401, 403): break
+        except Exception as ex:
+            son = f"{m}: {type(ex).__name__}"
+    raise RuntimeError(son)
