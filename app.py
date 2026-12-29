@@ -20,6 +20,7 @@ def _load_val():
 VAL = _load_val()
 import patterns as PTN
 import kap_veri as KAPV
+import radar as RD
 
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
 st.title("📈 BIST Analiz Merkezi")
@@ -105,7 +106,7 @@ S = SG.motor(S)
 if S.empty:
     st.warning("Henüz veri yok. Soldaki menüden 'Şimdi güncelle'ye bas."); st.stop()
 
-tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı", "📐 Formasyonlar", "💰 Makul Değer", "🧠 Karar Motoru", "⭐ Takip", "🎯 Sinyal Motoru"])
+tabs = st.tabs(["🔎 Tarama", "📊 Hisse Analizi", "⚖️ Karşılaştırma", "🏭 Sektör", "💼 Portföy", "🔔 Alarm", "🧬 Kalite Matrisi", "💎 Fırsat Listesi", "🧭 Gelişmiş Tarayıcı", "📐 Formasyonlar", "💰 Makul Değer", "🧠 Karar Motoru", "⭐ Takip", "🎯 Sinyal Motoru", "🛰️ Teknik Radar"])
 
 with tabs[0]:
     st.subheader(f"Veri tarihi: {S.Tarih.max()} · {len(S)} hisse")
@@ -376,3 +377,43 @@ with tabs[13]:
     if b2.button("🔧 borsapy testi", key="bpt"):
         try: st.write(B.raw_labels(pick))
         except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
+
+with tabs[14]:
+    st.subheader("Teknik Radar: trend değişimi, uyumsuzluk ve mum formasyonu")
+    st.caption("Tüm evren kural tabanlı taranır: fiyat-gösterge uyumsuzluğu (RSI, MACD), mum formasyonları, trend değişimi işaretleri, destek/direnç, son dip/tepe ve geçmiş oynaklığa göre olası fiyat bandı. Puan −100 (aşağı) ile +100 (yukarı) arasındadır. Aday daraltma aracıdır, yatırım tavsiyesi değildir.")
+    @st.cache_data(ttl=1800, show_spinner="Evren taranıyor...")
+    def get_radar(): return RD.scan(list(S.Sembol))
+    R_ = get_radar()
+    if R_.empty:
+        st.info("Radar için yeterli fiyat verisi yok.")
+    else:
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Boğa uyumsuzluğu", int(R_.Uyumsuzluk.str.contains("Boğa", na=False).sum())); m2.metric("Ayı uyumsuzluğu", int(R_.Uyumsuzluk.str.contains("Ayı", na=False).sum()))
+        m3.metric("Mum formasyonu olan", int((R_.nMum > 0).sum())); m4.metric("Trend değişimi işareti", int((R_.nOlay > 0).sum()))
+        f1, f2, f3 = st.columns(3)
+        ry = f1.multiselect("Yön", ["Yukarı", "Aşağı", "Belirsiz"], default=["Yukarı", "Aşağı"], key="ry")
+        rt = f2.multiselect("Tetikleyici", ["Uyumsuzluk", "Mum formasyonu", "Trend değişimi"], default=[], key="rt")
+        rh = f3.slider("En az işlem hacmi (milyon TL)", 0, 500, 10, key="rh")
+        g1, g2 = st.columns(2)
+        rp = g1.slider("En az |radar puanı|", 0, 100, 30, key="rp"); rte = g2.slider("En az teyit (aynı yöndeki grup)", 0, 4, 2, key="rte")
+        X = R_[R_.Yon.isin(ry) & (R_.RadarPuan.abs() >= rp) & (R_.Teyit >= rte) & (R_.IslemHacmi.fillna(0) >= rh)]
+        if "Uyumsuzluk" in rt: X = X[X.nDiv > 0]
+        if "Mum formasyonu" in rt: X = X[X.nMum > 0]
+        if "Trend değişimi" in rt: X = X[X.nOlay > 0]
+        st.write(f"**{len(X)}** hisse listeleniyor")
+        cols_ = ["Sembol", "Fiyat", "RadarPuan", "Yon", "Sinyal", "Teyit", "Trend", "Uyumsuzluk", "Mum", "TrendDegisimi", "Destek", "Direnc", "SonDip", "SonTepe", "Alt1H", "Ust1H", "Alt1A", "Ust1A"]
+        st.dataframe(X.reindex(X.RadarPuan.abs().sort_values(ascending=False).index)[cols_], hide_index=True, use_container_width=True)
+        st.markdown("#### Hisse detayı")
+        rs_ = st.selectbox("Hisse", list(S.Sembol), key="radar_s")
+        try:
+            fig_, a_ = RD.chart(rs_)
+            st.plotly_chart(fig_, use_container_width=True, config=CFG)
+            c1_, c2_, c3_, c4_ = st.columns(4)
+            c1_.metric("Radar puanı", f"{a_['puan']:+.0f}"); c2_.metric("Yön", a_["yon"]); c3_.metric("Teyit", f"{a_['teyit']}/4"); c4_.metric("RSI", f"{a_['rsi']:.0f}")
+            for t_ in RD.explain(rs_, a_): st.markdown(t_)
+            lv_ = pd.DataFrame({"Seviye": [f"Direnç {i+1}" for i in range(len(a_["res"]))] + [f"Destek {i+1}" for i in range(len(a_["sup"]))] + ["Son tepe", "Son dip", "1 hafta bandı", "1 ay bandı"],
+                                "Değer": [f"{p:.2f} ({k} temas)" for p, k in a_["res"]] + [f"{p:.2f} ({k} temas)" for p, k in a_["sup"]] + [f"{a_['sontepe']:.2f}", f"{a_['sondip']:.2f}",
+                                f"{a_['range']['1H'][0]:.2f} – {a_['range']['1H'][1]:.2f}", f"{a_['range']['1A'][0]:.2f} – {a_['range']['1A'][1]:.2f}"]})
+            st.dataframe(lv_, hide_index=True, use_container_width=True)
+        except Exception as ex_: st.error(f"Grafik oluşturulamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
+        st.caption("Bant, son 60 günün günlük oynaklığına göre yaklaşık %68 olasılıklı aralıktır; yön tahmini ya da hedef fiyat değildir. Kural tabanlı puanlama sonuçları hatalı sinyal üretebilir.")
