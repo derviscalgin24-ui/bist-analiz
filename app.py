@@ -79,7 +79,9 @@ if len(S) and "IslemHacmi" not in S.columns:
 def get_quality(): return K.load_all()
 Q = get_quality()
 QC = ["Kalite", "Kaynak", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "NakitNeden", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout"] + SG.NEWC
-if len(Q): S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
+if len(Q):
+    S = S.drop(columns=[c for c in QC if c in S.columns])
+    S = S.merge(Q[["Sembol"] + [c for c in QC if c in Q]], on="Sembol", how="left")
 for c in QC:
     if c not in S: S[c] = np.nan
 for c in ["Kalite", "Nakit"]: S[c] = S[c].fillna("Veri yok")
