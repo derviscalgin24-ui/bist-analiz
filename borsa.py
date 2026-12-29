@@ -1,3 +1,4 @@
+import re
 import numpy as np, pandas as pd
 
 try:
@@ -34,12 +35,16 @@ MAP = {
 
 def _lc(s): return str(s).strip().replace("İ", "i").replace("I", "ı").lower()
 
+def _ckey(c):
+    n = [int(x) for x in re.findall(r"\d+", str(c))]
+    return tuple(n) if n else (-1,)
+
 def _orient(df):
     if df is None or not hasattr(df, "shape") or df.empty: return None
     d = df.copy()
     if not all(isinstance(i, str) for i in d.index[: min(5, len(d.index))]) and all(isinstance(c, str) for c in d.columns[: min(5, len(d.columns))]):
         d = d.T
-    try: d = d[sorted(d.columns, key=lambda c: str(c), reverse=True)]
+    try: d = d[sorted(d.columns, key=_ckey, reverse=True)]
     except Exception: pass
     return d
 
@@ -92,11 +97,14 @@ def analyst(sym):
 
 def raw_labels(sym):
     t = bp.Ticker(sym); out = {}
-    for k in ["balance_sheet", "income_stmt", "cashflow"]:
-        try:
-            d = _both(t, k)
-            if d is None: raise ValueError("veri yok (XI_29 ve UFRS denendi)")
-            ix = list(map(str, d.index)); keys = ("kar", "kâr", "özkaynak", "toplam", "faiz", "hasılat", "satış", "amortisman", "işletme", "nakit", "borç", "finansal", "gider", "yükümlülük", "kiralama", "vergi")
-            out[k] = (d.shape, [x for x in ix if any(w in _lc(x) for w in keys)][:90], list(map(str, d.columns[:4])), "ilk satır: " + ix[0])
-        except Exception as ex: out[k] = f"hata: {type(ex).__name__}: {str(ex)[:120]}"
+    try:
+        d = _both(t, "income_stmt")
+        ix = [str(x) for x in d.index]
+        sat = [i for i, x in enumerate(ix) if "satış gelirleri" in _lc(x) or "dönem kar" in _lc(x) or "net kar" in _lc(x)]
+        out["ham_gelir_satirlari"] = {ix[i]: [str(v) for v in d.iloc[i].values] for i in sat[:6]}
+        out["sutunlar"] = [str(c) for c in d.columns]
+        nm = _normalize(d)
+        out["islenmis"] = {k: [str(v) for v in nm.loc[k].values] for k in ["Total Revenue", "Net Income", "EBIT"] if nm is not None and k in nm.index}
+        out["islenmis_sutunlar"] = [str(c) for c in nm.columns] if nm is not None else None
+    except Exception as ex: out["hata"] = f"{type(ex).__name__}: {str(ex)[:160]}"
     return out
