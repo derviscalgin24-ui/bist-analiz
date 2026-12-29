@@ -107,8 +107,7 @@ def _events(d, hi, lo):
         if c[-1] < lv and c[-4] >= lv: ev.append(dict(ad=f"Yapı kırılımı: son dip {lv:.2f} kırıldı", yon=-1, w=1.5, lag=0))
     return ev
 
-def analyze(d):
-    d = d.dropna(subset=["close", "ema200", "rsi", "atr"]) if False else d
+def analyze(d, hz=(5, 21)):
     n = len(d); c = d.close.to_numpy(float); hgh, low = d.high.to_numpy(float), d.low.to_numpy(float)
     hi, lo = swings(hgh, low)
     state, st_w = "Yatay / karışık", 0.0
@@ -140,7 +139,7 @@ def analyze(d):
     else: sinyal = "Trend teyidi: " + ("yukarı" if puan > 0 else "aşağı")
     sig = float(np.std(np.diff(np.log(c[-61:])))) if n > 62 else float(np.nan)
     rg = {}
-    for nm, h in (("1H", 5), ("1A", 21)):
+    for nm, h in (("1H", hz[0]), ("1A", hz[1])):
         rg[nm] = (c0 * float(np.exp(-sig * np.sqrt(h))), c0 * float(np.exp(sig * np.sqrt(h)))) if np.isfinite(sig) else (np.nan, np.nan)
     sondip = float(low[lo[-1]]) if lo else np.nan; sontepe = float(hgh[hi[-1]]) if hi else np.nan
     return dict(puan=puan, yon=yon, sinyal=sinyal, teyit=teyit, state=state, div=dv, candles=cd, events=ev, lvl=lvl_t, sup=sup, res=res,
@@ -171,13 +170,20 @@ def scan(symbols):
                 Destek=round(sd, 2) if pd.notna(sd) else np.nan, Direnc=round(rd, 2) if pd.notna(rd) else np.nan, SonDip=round(a["sondip"], 2), SonTepe=round(a["sontepe"], 2),
                 Alt1H=round(r1[0], 2), Ust1H=round(r1[1], 2), Alt1A=round(r2[0], 2), Ust1A=round(r2[1], 2), RSI=round(a["rsi"], 0),
                 IslemHacmi=round(float(d.volma.iloc[-1] * d.close.iloc[-1] / 1e6), 1) if pd.notna(d.volma.iloc[-1]) else np.nan,
-                nDiv=len(a["div"]), nMum=len(a["candles"]), nOlay=len(a["events"])))
+                nDiv=len(a["div"]), nMum=len(a["candles"]), nOlay=len(a["events"]), Getiri3A=float(d.close.iloc[-1] / d.close.iloc[-64] - 1) if len(d) > 64 else np.nan))
         except Exception:
             continue
     return pd.DataFrame(rows)
 
-def chart(sym, bars=130):
-    df = E.prices(sym); d = E.indicators(df); a = analyze(d); n = len(d); s0 = max(0, n - bars); t = d.iloc[s0:]; ix = t.index
+def haftalik(df):
+    w = df[["open", "high", "low", "close", "volume"]].resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna(subset=["close"])
+    return E.indicators(w)
+
+def chart(sym, bars=130, freq="D"):
+    df = E.prices(sym)
+    if freq == "W": d = haftalik(df); bars = min(bars, 104); hz = (4, 13); lab = ("1 ay", "3 ay"); ahead = pd.Timedelta(days=84)
+    else: d = E.indicators(df); hz = (5, 21); lab = ("1 hafta", "1 ay"); ahead = pd.Timedelta(days=16)
+    a = analyze(d, hz); n = len(d); s0 = max(0, n - bars); t = d.iloc[s0:]; ix = t.index
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.6, 0.2, 0.2])
     fig.add_trace(go.Candlestick(x=ix, open=t.open, high=t.high, low=t.low, close=t.close, name="Fiyat"), row=1, col=1)
     for nm, k, col in [("EMA 20", "ema20", "#ffb300"), ("EMA 50", "ema50", "#42a5f5"), ("EMA 200", "ema200", "#ef5350")]:
@@ -195,15 +201,162 @@ def chart(sym, bars=130):
     for cd in a["candles"]:
         j = cd["idx"]; col = "#00e676" if cd["yon"] > 0 else "#ff1744" if cd["yon"] < 0 else "#bdbdbd"
         fig.add_scatter(x=[d.index[j]], y=[d.high.iloc[j] * 1.02], mode="markers+text", text=[cd["ad"]], textposition="top center", textfont=dict(size=10, color=col), marker=dict(size=7, color=col), showlegend=False, row=1, col=1)
-    last = ix[-1]; end = last + pd.Timedelta(days=16); r1, r2 = a["range"]["1H"], a["range"]["1A"]
+    last = ix[-1]; end = last + ahead; r1, r2 = a["range"]["1H"], a["range"]["1A"]
     if np.isfinite(r2[0]):
         fig.add_shape(type="rect", x0=last, x1=end, y0=r2[0], y1=r2[1], fillcolor="rgba(120,120,255,0.08)", line=dict(color="rgba(120,120,255,0.5)", dash="dot", width=1), row=1, col=1)
         fig.add_shape(type="rect", x0=last, x1=end, y0=r1[0], y1=r1[1], fillcolor="rgba(255,193,7,0.15)", line=dict(color="rgba(255,193,7,0.7)", width=1), row=1, col=1)
-        fig.add_annotation(x=end, y=r1[1], text="1 hafta bandı", showarrow=False, xanchor="right", yanchor="bottom", font=dict(size=10), row=1, col=1)
-        fig.add_annotation(x=end, y=r2[1], text="1 ay bandı", showarrow=False, xanchor="right", yanchor="bottom", font=dict(size=10), row=1, col=1)
+        fig.add_annotation(x=end, y=r1[1], text=f"{lab[0]} bandı", showarrow=False, xanchor="right", yanchor="bottom", font=dict(size=10), row=1, col=1)
+        fig.add_annotation(x=end, y=r2[1], text=f"{lab[1]} bandı", showarrow=False, xanchor="right", yanchor="bottom", font=dict(size=10), row=1, col=1)
     fig.add_scatter(x=ix, y=t.rsi, name="RSI", line=dict(color="#ab47bc"), row=2, col=1)
     fig.add_hline(y=70, line=dict(color="#ef5350", dash="dot", width=1), row=2, col=1); fig.add_hline(y=30, line=dict(color="#4caf50", dash="dot", width=1), row=2, col=1)
     fig.add_scatter(x=ix, y=t.macd, name="MACD", line=dict(color="#42a5f5"), row=3, col=1); fig.add_scatter(x=ix, y=t.msig, name="Sinyal", line=dict(color="#ffb300"), row=3, col=1)
     fig.update_layout(height=760, xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h"), dragmode=False)
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])], range=[ix[0], end])
+    fig.update_xaxes(range=[ix[0], end], **({} if freq == "W" else dict(rangebreaks=[dict(bounds=["sat", "mon"])])))
     return fig, a
+
+
+ENFL = 0.30
+
+def _levels(h, l, w, tol=0.025):
+    pts = []
+    for i in range(w, len(h) - w):
+        if h[i] == h[i - w:i + w + 1].max(): pts.append(h[i])
+        if l[i] == l[i - w:i + w + 1].min(): pts.append(l[i])
+    cl = []
+    for p in sorted(pts):
+        if cl and abs(p / np.mean(cl[-1]) - 1) < tol: cl[-1].append(p)
+        else: cl.append([p])
+    return [(float(np.mean(c)), len(c)) for c in cl]
+
+def _near(lv, c, extra_up=None, extra_dn=None):
+    up = sorted([p for p, k in lv if p > c * 1.003]); dn = sorted([p for p, k in lv if p < c * 0.997], reverse=True)
+    if extra_up is not None and extra_up > c * 1.003 and extra_up not in up: up = sorted(up + [extra_up])
+    if extra_dn is not None and extra_dn < c * 0.997 and extra_dn not in dn: dn = sorted(dn + [extra_dn], reverse=True)
+    return up, dn
+
+def _yon(p, th=25): return "Yukarı" if p >= th else "Aşağı" if p <= -th else "Yatay / belirsiz"
+
+def ufuklar(d):
+    c = d.close.to_numpy(float); c0 = float(c[-1]); out = []
+    ay = analyze(d); neden = [ay["state"]]
+    if ay["div"]: neden += [i["tip"] for i in ay["div"]]
+    if ay["candles"]: neden += [i["ad"] for i in ay["candles"]]
+    if ay["events"]: neden += [i["ad"] for i in ay["events"]]
+    neden += ay["lvl"]
+    up, dn = _near([(p, k) for p, k in ay["sup"] + ay["res"]], c0)
+    out.append(dict(ad="Yakın vade", sure="1-4 hafta · günlük grafik", puan=ay["puan"], yon=_yon(ay["puan"], 30), neden=neden, up=up[:2], dn=dn[:2], sinyal=ay["sinyal"]))
+    raw = d[["open", "high", "low", "close", "volume"]]
+    try: wk = haftalik(raw)
+    except Exception: wk = None
+    if wk is not None and len(wk) >= 40:
+        wc, wh, wl = wk.close.to_numpy(float), wk.high.to_numpy(float), wk.low.to_numpy(float); x = wk.iloc[-1]
+        hi, lo = swings(wh, wl, 2); raw_s = 0.0; nd = []
+        if len(hi) >= 2 and len(lo) >= 2:
+            hh = wh[hi[-1]] > wh[hi[-2]]; hl = wl[lo[-1]] > wl[lo[-2]]
+            if hh and hl: raw_s += 1.5; nd.append("Haftalık yapı: yüksek tepe + yüksek dip")
+            elif (not hh) and (not hl): raw_s -= 1.5; nd.append("Haftalık yapı: düşük tepe + düşük dip")
+            else: nd.append("Haftalık yapı karışık")
+        e10, e30 = wk.close.ewm(span=10, adjust=False).mean(), wk.close.ewm(span=30, adjust=False).mean()
+        raw_s += 1.0 if e10.iloc[-1] > e30.iloc[-1] else -1.0; nd.append("Haftalık EMA10 " + (">" if e10.iloc[-1] > e30.iloc[-1] else "<") + " EMA30")
+        raw_s += 0.5 if wc[-1] > e30.iloc[-1] else -0.5
+        mh = wk.mhist; raw_s += (0.5 if mh.iloc[-1] > 0 else -0.5) + (0.5 if mh.iloc[-1] > mh.iloc[-2] else -0.5); nd.append("Haftalık MACD histogramı " + ("pozitif" if mh.iloc[-1] > 0 else "negatif") + (", yükseliyor" if mh.iloc[-1] > mh.iloc[-2] else ", düşüyor"))
+        rs = float(x.rsi)
+        raw_s += 0.5 if rs > 55 else -0.5 if rs < 45 else 0; nd.append(f"Haftalık RSI {rs:.0f}" + (" (aşırı alım bölgesi)" if rs > 70 else " (aşırı satım bölgesi)" if rs < 30 else ""))
+        if rs > 70: raw_s -= 0.3
+        r26 = wc[-26:]; pos = (wc[-1] - r26.min()) / (r26.max() - r26.min() + 1e-9); raw_s += 0.5 if pos > 0.7 else -0.5 if pos < 0.3 else 0
+        nd.append(f"26 haftalık aralığın %{pos*100:.0f} seviyesinde")
+        dvw = _div(wk, swings(wh, wl, 3)[0], swings(wh, wl, 3)[1])
+        for i in dvw: raw_s += i["yon"] * i["w"] * 0.8; nd.append("Haftalık " + i["tip"])
+        lv = _levels(wh, wl, 3); up, dn = _near(lv, c0)
+        p = float(np.clip(raw_s / 6 * 100, -100, 100))
+        out.append(dict(ad="Orta vade", sure="1-3 ay · haftalık grafik", puan=p, yon=_yon(p), neden=nd, up=up[:2], dn=dn[:2], sinyal=""))
+    else: out.append(dict(ad="Orta vade", sure="1-3 ay · haftalık grafik", puan=np.nan, yon="Veri yetersiz", neden=["Haftalık analiz için yeterli geçmiş yok"], up=[], dn=[], sinyal=""))
+    if len(d) >= 255 and wk is not None and len(wk) >= 50:
+        raw_s = 0.0; nd = []
+        e200 = d.ema200; sl = float(e200.iloc[-1] / e200.iloc[-21] - 1)
+        raw_s += 1.0 if sl > 0.01 else -1.0 if sl < -0.01 else 0; nd.append(f"EMA200 eğimi son 1 ayda %{sl*100:+.1f}")
+        raw_s += 1.0 if c0 > e200.iloc[-1] else -1.0; nd.append("Fiyat EMA200 " + ("üstünde" if c0 > e200.iloc[-1] else "altında"))
+        hi52, lo52 = float(d.high.tail(252).max()), float(d.low.tail(252).min()); pos = (c0 - lo52) / (hi52 - lo52 + 1e-9)
+        raw_s += 1.0 if pos > 0.65 else -1.0 if pos < 0.35 else 0; nd.append(f"52 haftalık aralığın %{pos*100:.0f} seviyesinde")
+        ret = float(c0 / c[-253] - 1) if len(c) > 253 else float(c0 / c[0] - 1)
+        raw_s += 1.0 if ret > ENFL else -1.0 if ret < 0 else 0; nd.append(f"12 aylık getiri %{ret*100:.0f} (enflasyon ≈ %{ENFL*100:.0f} referansıyla " + ("üstünde)" if ret > ENFL else "altında)"))
+        dd = c0 / hi52 - 1
+        if dd < -0.30: raw_s -= 0.5; nd.append(f"52 haftalık zirveden %{dd*100:.0f} geride")
+        wh, wl = wk.high.to_numpy(float), wk.low.to_numpy(float); hi, lo = swings(wh, wl, 5)
+        if len(hi) >= 2 and len(lo) >= 2:
+            hh = wh[hi[-1]] > wh[hi[-2]]; hl = wl[lo[-1]] > wl[lo[-2]]
+            if hh and hl: raw_s += 1.0; nd.append("Uzun vadeli yapı: yükselen tepe ve dipler")
+            elif (not hh) and (not hl): raw_s -= 1.0; nd.append("Uzun vadeli yapı: alçalan tepe ve dipler")
+        lv = _levels(wh, wl, 5, 0.04); up, dn = _near(lv, c0, hi52, lo52)
+        p = float(np.clip(raw_s / 5.5 * 100, -100, 100))
+        out.append(dict(ad="Uzak vade", sure="6-12 ay · haftalık/aylık yapı", puan=p, yon=_yon(p), neden=nd, up=up[:2], dn=dn[:2], sinyal=""))
+    else: out.append(dict(ad="Uzak vade", sure="6-12 ay · haftalık/aylık yapı", puan=np.nan, yon="Veri yetersiz", neden=["Uzun vadeli okuma için en az ~1 yıllık geçmiş gerekir"], up=[], dn=[], sinyal=""))
+    return out, ay
+
+def ekstra(d, R_=None):
+    c = d.close; v = d.volume; x = d.iloc[-1]; e = {}
+    obv = (np.sign(c.diff().fillna(0)) * v).cumsum(); po = float(c.iloc[-1] / c.iloc[-21] - 1); oo = float(obv.iloc[-1] - obv.iloc[-21])
+    e["hacim"] = "Hacim fiyat hareketini teyit ediyor" if (po > 0 and oo > 0) or (po < 0 and oo < 0) else "Hacim fiyatla uyumsuz (OBV ters yönde)"
+    bw = d.bw.dropna().tail(250); pct = float((bw <= d.bw.iloc[-1]).mean()) if len(bw) > 50 else np.nan
+    e["oynaklik"] = "Bollinger bandı çok dar: oynaklık genişlemesi öncesi sıkışma olabilir" if pct < 0.2 else "Bollinger bandı geniş: oynaklık yüksek bölgede" if pct > 0.8 else "Oynaklık normal aralıkta"
+    e["atr"] = float(x.atr / x.close * 100)
+    sup, res = E.sr(d); c0 = float(c.iloc[-1])
+    e["stop"] = c0 - 2 * float(x.atr)
+    if sup and res:
+        up = res[0][0] - c0; dn = c0 - sup[0][0]; e["rr"] = up / dn if dn > 0 else np.nan
+    else: e["rr"] = np.nan
+    if R_ is not None and "Getiri3A" in R_ and len(R_) > 20:
+        g = float(c0 / c.iloc[-64] - 1) if len(c) > 64 else np.nan
+        e["rs"] = float((R_.Getiri3A.dropna() <= g).mean() * 100) if pd.notna(g) else np.nan; e["g3"] = g
+    else: e["rs"] = np.nan; e["g3"] = np.nan
+    return e
+
+def gecmis(d, adim=3, ileri=10, geri=700):
+    n = len(d); rows = []; c = d.close.to_numpy(float)
+    for i in range(max(160, n - geri), n - ileri, adim):
+        try: p = analyze(d.iloc[:i + 1])["puan"]
+        except Exception: continue
+        rows.append((p, c[i + ileri] / c[i] - 1))
+    if not rows: return pd.DataFrame()
+    t = pd.DataFrame(rows, columns=["puan", "getiri"]); out = []
+    for ad, m in [("Radar yukarı (≥ +30)", t.puan >= 30), ("Radar aşağı (≤ −30)", t.puan <= -30), ("Belirsiz", t.puan.abs() < 30), ("Tüm günler", t.puan.notna())]:
+        s = t[m]
+        out.append(dict(Durum=ad, Gozlem=len(s), Ort_10G=round(float(s.getiri.mean() * 100), 2) if len(s) else np.nan, Medyan_10G=round(float(s.getiri.median() * 100), 2) if len(s) else np.nan, Pozitif_Orani=round(float((s.getiri > 0).mean() * 100), 0) if len(s) else np.nan))
+    return pd.DataFrame(out)
+
+def _fmt(l): return ", ".join(f"{p:.2f}" for p in l) if l else "—"
+
+def analist_notu(sym, uf, ek, c0):
+    out = []
+    for h in uf:
+        if pd.isna(h["puan"]): out.append(f"**{h['ad']} ({h['sure']})**: {h['neden'][0]}."); continue
+        up, dn = h["up"], h["dn"]
+        t = f"**{h['ad']} ({h['sure']})** — yön: **{h['yon']}**, puan {h['puan']:+.0f}. Öne çıkanlar: " + "; ".join(h["neden"][:6]) + ". "
+        if up: t += f"Yukarı senaryo: {up[0]:.2f} üzerinde kalıcılık olursa sıradaki bölge {up[1]:.2f}" if len(up) > 1 else f"Yukarı senaryo: {up[0]:.2f} üzerinde kalıcılık"
+        if up: t += ". "
+        if dn: t += f"Aşağı senaryo: {dn[0]:.2f} altında kapanış yapı bozulması sayılır, sıradaki bölge {dn[1]:.2f}." if len(dn) > 1 else f"Aşağı senaryo: {dn[0]:.2f} altında kapanış yapı bozulması sayılır."
+        out.append(t)
+    ys = [h["yon"] for h in uf if h["yon"] in ("Yukarı", "Aşağı")]
+    if len(ys) >= 2 and len(set(ys)) == 1 and len(ys) == sum(1 for h in uf if pd.notna(h["puan"])): out.append(f"**Zaman dilimi uyumu:** Tüm ufuklar {ys[0].lower()} yönde hizalı; bu genelde tek ufuktaki sinyalden daha güvenilir bir tablo sayılır.")
+    elif len(set(ys)) > 1: out.append("**Zaman dilimi uyumu:** Ufuklar birbirinden ayrışıyor; kısa vadeli hareket uzun vadeli yöne ters olabilir, bu yüzden sinyaller daha temkinli okunmalı.")
+    n = [ek["hacim"], ek["oynaklik"]]
+    if pd.notna(ek.get("rs")): n.append(f"Son 3 ay getirisi evren içinde %{ek['rs']:.0f}. yüzdelik dilimde (100 = en güçlü)")
+    if pd.notna(ek.get("rr")): n.append(f"En yakın destek/direnç oranına göre getiri/risk ≈ {ek['rr']:.1f}")
+    n.append(f"Günlük ATR %{ek['atr']:.1f}; 2 ATR altı {ek['stop']:.2f}")
+    out.append("**Analist notları:** " + "; ".join(n) + ".")
+    return out
+
+def veri_paketi(sym, uf, ek, c0, ge):
+    L = [f"Hisse: {sym}; son fiyat {c0:.2f} TL."]
+    for h in uf: L.append(f"{h['ad']} ({h['sure']}): yön={h['yon']}, puan={h['puan'] if pd.isna(h['puan']) else round(h['puan'])}; gerekçeler={'; '.join(h['neden'][:8])}; yukarı seviyeler={_fmt(h['up'])}; aşağı seviyeler={_fmt(h['dn'])}")
+    L.append(f"Hacim: {ek['hacim']}. Oynaklık: {ek['oynaklik']}. ATR%={ek['atr']:.1f}. Getiri/risk={ek['rr'] if pd.isna(ek['rr']) else round(ek['rr'], 2)}. Göreceli güç yüzdelik={ek['rs'] if pd.isna(ek['rs']) else round(ek['rs'])}.")
+    if ge is not None and len(ge): L.append("Geçmiş radar performansı (10 gün ileri): " + "; ".join(f"{r.Durum}: n={r.Gozlem}, medyan %{r.Medyan_10G}, pozitif oranı %{r.Pozitif_Orani}" for r in ge.itertuples()))
+    return "\n".join(L)
+
+def llm_yorum(paket, anahtar, model="gpt-4o-mini"):
+    from openai import OpenAI
+    sis = ("Sen deneyimli bir teknik analistsin. Sadece verilen verileri kullan, veri uydurma. Türkçe yaz. Yakın (1-4 hafta), orta (1-3 ay) ve uzak (6-12 ay) vade için ayrı ayrı grafik okuması yap; "
+           "her ufuk için ana senaryo, alternatif senaryo ve geçersizlik seviyesini ver. Çelişen sinyalleri ve verinin sınırlarını belirt. Yatırım tavsiyesi, al/sat çağrısı veya kesin fiyat hedefi verme. Enflasyonun (~%30) nominal getirileri şişirdiğini hatırla. En fazla 350 kelime.")
+    cl = OpenAI(api_key=anahtar)
+    rsp = cl.chat.completions.create(model=model, messages=[{"role": "system", "content": sis}, {"role": "user", "content": paket}], temperature=0.3, max_tokens=900)
+    return rsp.choices[0].message.content

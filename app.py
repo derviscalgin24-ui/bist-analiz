@@ -379,10 +379,12 @@ with tabs[13]:
         except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
 
 with tabs[14]:
-    st.subheader("Teknik Radar: trend değişimi, uyumsuzluk ve mum formasyonu")
-    st.caption("Tüm evren kural tabanlı taranır: fiyat-gösterge uyumsuzluğu (RSI, MACD), mum formasyonları, trend değişimi işaretleri, destek/direnç, son dip/tepe ve geçmiş oynaklığa göre olası fiyat bandı. Puan −100 (aşağı) ile +100 (yukarı) arasındadır. Aday daraltma aracıdır, yatırım tavsiyesi değildir.")
+    st.subheader("Teknik Radar: trend değişimi, uyumsuzluk, mum formasyonu ve vade okuması")
+    st.caption("Tüm evren kural tabanlı taranır: fiyat-gösterge uyumsuzluğu (RSI, MACD), mum formasyonları, trend değişimi işaretleri, destek/direnç, dip/tepe ve geçmiş oynaklığa göre olası fiyat bandı. Seçtiğin hisse için yakın, orta ve uzak vade okuması yapılır. Aday daraltma aracıdır, yatırım tavsiyesi değildir.")
     @st.cache_data(ttl=1800, show_spinner="Evren taranıyor...")
     def get_radar(): return RD.scan(list(S.Sembol))
+    @st.cache_data(ttl=1800, show_spinner="Geçmiş performans hesaplanıyor...")
+    def get_gecmis(sym): return RD.gecmis(RD.E.indicators(RD.E.prices(sym)))
     R_ = get_radar()
     if R_.empty:
         st.info("Radar için yeterli fiyat verisi yok.")
@@ -403,17 +405,42 @@ with tabs[14]:
         st.write(f"**{len(X)}** hisse listeleniyor")
         cols_ = ["Sembol", "Fiyat", "RadarPuan", "Yon", "Sinyal", "Teyit", "Trend", "Uyumsuzluk", "Mum", "TrendDegisimi", "Destek", "Direnc", "SonDip", "SonTepe", "Alt1H", "Ust1H", "Alt1A", "Ust1A"]
         st.dataframe(X.reindex(X.RadarPuan.abs().sort_values(ascending=False).index)[cols_], hide_index=True, use_container_width=True)
-        st.markdown("#### Hisse detayı")
-        rs_ = st.selectbox("Hisse", list(S.Sembol), key="radar_s")
+        st.markdown("#### Hisse detayı: yakın, orta ve uzak vade okuması")
+        h1, h2 = st.columns([2, 1])
+        rs_ = h1.selectbox("Hisse", list(S.Sembol), key="radar_s")
+        fr_ = h2.radio("Grafik", ["Günlük (yakın vade)", "Haftalık (orta/uzak vade)"], key="radar_f")
         try:
-            fig_, a_ = RD.chart(rs_)
+            fig_, a_ = RD.chart(rs_, freq="W" if fr_.startswith("Haftalık") else "D")
             st.plotly_chart(fig_, use_container_width=True, config=CFG)
-            c1_, c2_, c3_, c4_ = st.columns(4)
-            c1_.metric("Radar puanı", f"{a_['puan']:+.0f}"); c2_.metric("Yön", a_["yon"]); c3_.metric("Teyit", f"{a_['teyit']}/4"); c4_.metric("RSI", f"{a_['rsi']:.0f}")
-            for t_ in RD.explain(rs_, a_): st.markdown(t_)
-            lv_ = pd.DataFrame({"Seviye": [f"Direnç {i+1}" for i in range(len(a_["res"]))] + [f"Destek {i+1}" for i in range(len(a_["sup"]))] + ["Son tepe", "Son dip", "1 hafta bandı", "1 ay bandı"],
-                                "Değer": [f"{p:.2f} ({k} temas)" for p, k in a_["res"]] + [f"{p:.2f} ({k} temas)" for p, k in a_["sup"]] + [f"{a_['sontepe']:.2f}", f"{a_['sondip']:.2f}",
-                                f"{a_['range']['1H'][0]:.2f} – {a_['range']['1H'][1]:.2f}", f"{a_['range']['1A'][0]:.2f} – {a_['range']['1A'][1]:.2f}"]})
+            d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
+            uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
+            cs_ = st.columns(3)
+            for col_, h_ in zip(cs_, uf_):
+                with col_:
+                    st.markdown(f"**{h_['ad']}**"); st.caption(h_["sure"])
+                    st.metric("Yön", h_["yon"], None if pd.isna(h_["puan"]) else f"{h_['puan']:+.0f} puan")
+                    st.markdown("Yukarı seviyeler: " + RD._fmt(h_["up"])); st.markdown("Aşağı seviyeler: " + RD._fmt(h_["dn"]))
+                    for n_ in h_["neden"][:6]: st.markdown(f"- {n_}")
+            st.markdown("#### 🧠 Analist yorumu (kural tabanlı)")
+            for t_ in RD.analist_notu(rs_, uf_, ek_, c0_): st.markdown(t_)
+            r1_, r2_ = ay_["range"]["1H"], ay_["range"]["1A"]
+            lv_ = pd.DataFrame({"Seviye": ["Son tepe", "Son dip", "Günlük 1 hafta bandı", "Günlük 1 ay bandı"],
+                                "Değer": [f"{ay_['sontepe']:.2f}", f"{ay_['sondip']:.2f}", f"{r1_[0]:.2f} – {r1_[1]:.2f}", f"{r2_[0]:.2f} – {r2_[1]:.2f}"]})
             st.dataframe(lv_, hide_index=True, use_container_width=True)
-        except Exception as ex_: st.error(f"Grafik oluşturulamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
-        st.caption("Bant, son 60 günün günlük oynaklığına göre yaklaşık %68 olasılıklı aralıktır; yön tahmini ya da hedef fiyat değildir. Kural tabanlı puanlama sonuçları hatalı sinyal üretebilir.")
+            with st.expander("📊 Bu hissede radar geçmişte nasıl çalıştı? (10 gün ileri getiri)"):
+                ge_ = get_gecmis(rs_)
+                if len(ge_): st.dataframe(ge_.rename(columns={"Gozlem": "Gözlem", "Ort_10G": "Ortalama %", "Medyan_10G": "Medyan %", "Pozitif_Orani": "Pozitif oranı %"}), hide_index=True, use_container_width=True)
+                st.caption("Gözlemler üst üste bindiği için gerçek bağımsız örnek sayısı daha azdır. Geçmiş performans geleceği garanti etmez; küçük örneklerde sonuçlar tesadüfi olabilir.")
+            st.markdown("#### 🤖 Yapay zeka yorumu (isteğe bağlı)")
+            key_ = None
+            try: key_ = st.secrets.get("OPENAI_API_KEY")
+            except Exception: key_ = None
+            if not key_: st.info("Bunu açmak için Streamlit uygulama ayarlarında Secrets bölümüne OPENAI_API_KEY ekle. Anahtar yokken yukarıdaki kural tabanlı analist yorumu çalışır.")
+            if st.button("Yapay zeka ile yorumlat", key="radar_ai", disabled=not key_):
+                try:
+                    with st.spinner("Yorum hazırlanıyor..."):
+                        mdl_ = st.secrets.get("OPENAI_MODEL", "gpt-4o-mini")
+                        st.markdown(RD.llm_yorum(RD.veri_paketi(rs_, uf_, ek_, c0_, get_gecmis(rs_)), key_, mdl_))
+                except Exception as ex_: st.error(f"Yapay zeka yorumu alınamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
+        except Exception as ex_: st.error(f"Radar detayı oluşturulamadı: {type(ex_).__name__}: {str(ex_)[:200]}")
+        st.caption("Bantlar son 60 günün oynaklığına göre yaklaşık %68 olasılıklı aralıklardır; yön tahmini ya da hedef fiyat değildir. Kural tabanlı puanlama hatalı sinyal üretebilir.")
