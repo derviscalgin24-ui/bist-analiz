@@ -27,12 +27,14 @@ def hesapla():
     if d.empty:
         return d
     if q is not None and len(q) and "Sembol" in q:
-        cols = [c for c in ["Sembol", "BVPS", "PDDD", "Payout", "TemettuVerim"] if c in q]
+        cols = [c for c in ["Sembol", "BVPS", "PDDD", "Payout", "TemettuVerim", "Ozkaynak", "OdenmisSermaye", "YDF", "YDFOran", "BedelsizPot"] if c in q]
         d = d.merge(q[cols], on="Sembol", how="left")
-    for c in ["BVPS", "PDDD", "Payout", "TemettuVerim"]:
+    for c in ["BVPS", "PDDD", "Payout", "TemettuVerim", "Ozkaynak", "OdenmisSermaye", "YDF", "YDFOran", "BedelsizPot"]:
         if c not in d:
             d[c] = np.nan
-    d["KapasiteKat"] = d.BVPS.clip(lower=0)
+    d["GenelPot"] = d.BedelsizPot.where(d.BedelsizPot.notna(), (d.BVPS - 1) * 100)
+    d["PotKaynak"] = np.where(d.BedelsizPot.notna(), "Bilanço", np.where(d.BVPS.notna(), "Yaklaşık (BVPS)", "-"))
+    d["KapasiteKat"] = (d.GenelPot / 100 + 1).clip(lower=0)
     d["FiyatP"] = np.select([d.Fiyat >= 500, d.Fiyat >= 200, d.Fiyat >= 100, d.Fiyat >= 50], [40, 32, 24, 12], 0)
     d["KapP"] = np.select([d.KapasiteKat >= 50, d.KapasiteKat >= 20, d.KapasiteKat >= 10, d.KapasiteKat >= 5], [30, 24, 16, 8], 0)
     d["GetP"] = np.select([d.Getiri1Y >= 100, d.Getiri1Y >= 50, d.Getiri1Y >= 25], [15, 10, 5], 0)
@@ -58,15 +60,24 @@ m1.metric("Taranan hisse", len(d))
 m2.metric("Yüksek seviye", int((d.Seviye == "Yüksek").sum()))
 m3.metric("Listelenen", len(f))
 
-g = f[["Sembol", "Seviye", "Skor", "Fiyat", "KapasiteKat", "BVPS", "PDDD", "Getiri1Y", "HacimMTL", "TemettuVerim"]].rename(columns={
-    "KapasiteKat": "Bedelsiz kapasite (kat)", "BVPS": "Defter değeri/pay", "PDDD": "PD/DD", "Getiri1Y": "1 yıl getiri %",
-    "HacimMTL": "Hacim (mn TL)", "TemettuVerim": "Temettü verimi"})
+g = f[["Sembol", "Seviye", "Skor", "Fiyat", "YDFOran", "GenelPot", "PotKaynak", "YDF", "OdenmisSermaye", "Ozkaynak", "PDDD", "Getiri1Y", "HacimMTL"]].rename(columns={
+    "YDFOran": "YDF bazlı oran %", "GenelPot": "Genel bedelsiz potansiyeli %", "PotKaynak": "Veri türü", "YDF": "Yeniden değerleme fonu",
+    "OdenmisSermaye": "Ödenmiş sermaye", "Ozkaynak": "Özkaynaklar", "PDDD": "PD/DD", "Getiri1Y": "1 yıl getiri %", "HacimMTL": "Hacim (mn TL)"})
 st.dataframe(g.round(2), hide_index=True, use_container_width=True, height=520)
+
+st.markdown("#### 🧮 Hesaplama formülleri")
+st.markdown(
+    "- **YDF bazlı oran (%)** = (Yeniden Değerleme Fonu / Ödenmiş Sermaye) × 100\n"
+    "- **Genel bedelsiz potansiyeli (%)** = ((Özkaynaklar − Ödenmiş Sermaye) / Ödenmiş Sermaye) × 100\n\n"
+    "Değerler son açıklanan bilançodan gelir. Bilanço kalemi bulunamayan hisselerde genel potansiyel, defter değeri/pay üzerinden "
+    "yaklaşık hesaplanır ('Veri türü' sütununda belirtilir). Bu yaklaşımda ödenmiş sermayenin pay sayısı × 1 TL olduğu varsayılır.")
+if d.YDFOran.notna().sum() == 0:
+    st.info("YDF ve ödenmiş sermaye verisi henüz yok. Bir sonraki veri güncellemesi bittikten sonra bilanço verisiyle dolacak.")
 
 with st.expander("Skor nasıl hesaplanıyor?"):
     st.markdown(
         "- **Fiyat (40 puan):** Lot fiyatı 50 TL, 100 TL, 200 TL, 500 TL üstüne çıktıkça puan artar. Yüksek nominal fiyat bölünme ve bedelsiz baskısını artırır.\n"
-        "- **Bedelsiz kapasite (30 puan):** BIST paylarının çoğu 1 TL nominal olduğundan, defter değeri/pay yaklaşık 'özkaynak sermayenin kaç katı' anlamına gelir. 5, 10, 20, 50 katını aşınca puan artar.\n"
+        "- **Bedelsiz kapasite (30 puan):** Özkaynağın ödenmiş sermayenin kaç katı olduğuna bakar (genel bedelsiz potansiyeline göre 5, 10, 20, 50 kat eşikleri).\n"
         "- **1 yıllık getiri (15 puan):** Güçlü yükseliş sonrası fiyat yükselir, işlem yapılabilirlik tartışması başlar.\n"
         "- **Likidite (15 puan):** 20 günlük ortalama işlem hacmi yüksekse puan alır.\n\n"
         "Sınırlar: Özkaynağın tamamı bedelsize konu edilemez. Yalnızca dağıtılabilir iç kaynaklar (geçmiş yıl kârları, yedekler vb.) kullanılabilir. "
