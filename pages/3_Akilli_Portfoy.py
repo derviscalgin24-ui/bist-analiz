@@ -1,0 +1,198 @@
+import streamlit as st, pandas as pd, numpy as np, os, gzip, shutil, datetime as dt
+import engine as E
+import kalite as K
+import sinyal as SG
+
+_GZ = os.path.join(E.BASE, "bist.db.gz")
+if os.path.exists(_GZ) and (not os.path.exists(E.DB) or os.path.getmtime(_GZ) > os.path.getmtime(E.DB)):
+    with gzip.open(_GZ, "rb") as _f, open(E.DB, "wb") as _o:
+        shutil.copyfileobj(_f, _o)
+E.db().close()
+
+st.set_page_config(page_title="Akıllı Portföy", layout="wide")
+st.title("🧠 Akıllı Portföy (Model Sepet)")
+st.caption("Birden çok motorun ortak süzgecinden geçen hisselerden otomatik oluşturulan örnek sepet. Veri güncellendikçe kendiliğinden yenilenir. "
+           "Bu bir model çıktısıdır, yatırım tavsiyesi değildir.")
+
+
+@st.cache_data(ttl=1800, show_spinner="Motorlar çalışıyor...")
+def evren():
+    S = E.all_scores()
+    if S is None or S.empty:
+        return pd.DataFrame()
+    try:
+        Q = K.load_all()
+    except Exception:
+        Q = pd.DataFrame()
+    kol = ["Kalite", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "Nakit", "FK", "PDDD", "Buyume", "KarBuyume",
+           "EPS", "BVPS", "ROEraw", "Payout"] + SG.NEWC
+    if len(Q) and "Sembol" in Q:
+        S = S.drop(columns=[c for c in kol if c in S.columns])
+        S = S.merge(Q[["Sembol"] + [c for c in kol if c in Q]], on="Sembol", how="left")
+    for c in kol:
+        if c not in S:
+            S[c] = np.nan
+    S["VeriGuveni"] = np.where(S.FK.notna() | S.ROEraw.notna(), 50.0, 30.0)
+    S["GuvenlikMarji"] = np.nan
+    return SG.motor(S)
+
+
+def sec(S, a):
+    S = S.copy()
+    mot = ["TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan"]
+    for c in mot:
+        S[c] = pd.to_numeric(S[c], errors="coerce")
+    S["UzlasiOlumlu"] = sum((S[c] >= a["esik"]).astype(int) for c in mot)
+    S["UzlasiVeri"] = sum(S[c].notna().astype(int) for c in mot)
+    kapi = pd.DataFrame({
+        "Likidite": S.IslemHacmi >= a["hacim"],
+        "Fiyat": S.Fiyat >= a["fiyat"],
+        "Veri kalitesi": S.VeriKalite >= a["veri"],
+        "Nakit riski": ~S.Nakit.eq("Kırmızı"),
+        "Aşırı ısınma": ~(S.RSI > a["rsi"]),
+        "Trend": S.EMA200ustu.fillna(False) if a["trend"] else True,
+        "Sinyal": S.MotorSinyal.isin(["GÜÇLÜ AL", "AL"]),
+        "Motor uzlaşısı": S.UzlasiOlumlu >= a["uzlasi"],
+        "Muhasebe riski": ~S.BeneishDurum.astype(str).str.contains("Risk|Şüphe|Manip", case=False, na=False),
+    }, index=S.index)
+    S["Elendi"] = kapi.apply(lambda r: ", ".join(r.index[~r.values.astype(bool)]), axis=1)
+    A = S[kapi.all(axis=1)].sort_values("SinyalPuan", ascending=False)
+    sec_ = []; say = {}
+    for i, r in A.iterrows():
+        k = r.Sektor
+        if say.get(k, 0) >= a["sektor"]:
+            continue
+        say[k] = say.get(k, 0) + 1; sec_.append(i)
+        if len(sec_) >= a["adet"]:
+            break
+    P = A.loc[sec_].copy()
+    if P.empty:
+        return P, S
+    ham = P.SinyalPuan.clip(lower=1) / P.ATRyuzde.fillna(P.ATRyuzde.median()).clip(lower=1)
+    w = ham / ham.sum()
+    for _ in range(20):
+        fazla = w > a["tavan"]
+        if not fazla.any():
+            break
+        w[fazla] = a["tavan"]; kalan = 1 - w[fazla].sum(); dig = ~fazla
+        if w[dig].sum() > 0:
+            w[dig] = w[dig] / w[dig].sum() * kalan
+    P["Agirlik"] = (w / w.sum() * 100).round(1)
+    return P, S
+
+
+with st.sidebar:
+    st.header("Sepet ayarları")
+    a = dict(
+        adet=st.slider("Hisse sayısı", 5, 20, 10),
+        sektor=st.slider("Sektör başına en çok", 1, 5, 2),
+        tavan=st.slider("Tek hisse tavanı (%)", 10, 40, 20) / 100,
+        uzlasi=st.slider("Olumlu motor sayısı (5 üzerinden)", 1, 5, 3),
+        esik=st.slider("Motor olumlu eşiği (puan)", 40, 70, 55),
+        hacim=st.number_input("En az günlük hacim (milyon TL)", 0.0, 1000.0, 20.0, 5.0),
+        fiyat=st.number_input("En az fiyat (TL)", 0.0, 1000.0, 5.0, 1.0),
+        veri=st.slider("En az veri kalitesi (%)", 0, 100, 50),
+        rsi=st.slider("RSI üst sınırı", 60, 90, 75),
+        trend=st.checkbox("Fiyat EMA 200 üstünde olsun", True),
+    )
+    if st.button("Yenile"):
+        evren.clear(); st.rerun()
+
+S = evren()
+if S is None or S.empty:
+    st.warning("Veri yok. Önce veri güncellemesi çalışmalı.")
+    st.stop()
+
+P, T = sec(S, a)
+tarih = str(S.Tarih.max()) if "Tarih" in S else "-"
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Taranan hisse", len(S))
+c2.metric("Tüm süzgeçleri geçen", int((T.Elendi == "").sum()))
+c3.metric("Sepetteki hisse", len(P))
+c4.metric("Veri tarihi", tarih)
+
+if P.empty:
+    st.info("Bu ayarlarla tüm süzgeçleri geçen hisse yok. Soldan eşikleri gevşetebilirsin.")
+else:
+    st.subheader("📦 Güncel model sepet")
+    gos = P[["Sembol", "Sektor", "Fiyat", "Agirlik", "SinyalPuan", "UzlasiOlumlu", "TeknikPuan", "DegerPuan", "KalitePuan",
+             "BuyumePuan", "RiskPuan", "MotorSinyal", "RSI", "ATRyuzde", "Gerekce"]].copy()
+    gos.columns = ["Sembol", "Sektör", "Fiyat", "Ağırlık %", "Bileşik puan", "Olumlu motor", "Teknik", "Değerleme", "Kalite",
+                   "Büyüme", "Risk", "Motor sinyali", "RSI", "ATR %", "Gerekçe"]
+    st.dataframe(gos.round(1), use_container_width=True, hide_index=True)
+    g1, g2 = st.columns(2)
+    g1.bar_chart(P.set_index("Sembol")["Agirlik"])
+    g2.bar_chart(P.groupby("Sektor")["Agirlik"].sum())
+    w = P.Agirlik / 100
+    ort = lambda c: float((P[c] * w).sum())
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Ağırlıklı 1 ay (geçmiş)", f"%{ort('G1A'):.1f}")
+    m2.metric("Ağırlıklı 3 ay (geçmiş)", f"%{ort('G3A'):.1f}")
+    m3.metric("Ağırlıklı ATR %", f"{ort('ATRyuzde'):.1f}")
+    m4.metric("Ortalama bileşik puan", f"{ort('SinyalPuan'):.0f}")
+    st.caption("Geçmiş getiriler bilgi amaçlıdır; sepetin geleceği hakkında vaat içermez. Enflasyon (~%30) nominal getirileri şişirir.")
+
+    st.subheader("🔬 Neden bu hisseler?")
+    for _, r in P.iterrows():
+        with st.expander(f"{r.Sembol} · %{r.Agirlik:.1f} · puan {r.SinyalPuan:.0f}"):
+            st.write(r.Gerekce or "-")
+            st.write(f"Olumlu motor: {int(r.UzlasiOlumlu)}/5 · Motor sinyali: {r.MotorSinyal} · RSI {r.RSI:.0f} · "
+                     f"Risk referansı (2×ATR altı): {r.Fiyat * (1 - 2 * r.ATRyuzde / 100):.2f} TL")
+
+    st.subheader("🤖 Yapay zeka denetçisi")
+    gk = st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None
+    if not gk:
+        st.caption("Yapay zeka yorumu için Streamlit Secrets bölümüne GEMINI_API_KEY ekli olmalı. Motorlar anahtarsız da çalışır.")
+    elif st.button("Sepeti yapay zekaya denetlet"):
+        paket = "Model sepet (BIST):\n" + P[["Sembol", "Sektor", "Agirlik", "SinyalPuan", "TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan",
+                                           "RiskPuan", "RSI", "ATRyuzde", "G1A", "G3A", "Gerekce"]].round(1).to_csv(index=False)
+        sis = ("Sen sepet risk denetçisisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe yaz. Sektör yoğunlaşması, oynaklık, "
+               "motorlar arası çelişki, şişmiş enflasyonlu getiriler ve verinin sınırlarını madde madde değerlendir. Al/sat çağrısı, "
+               "kesin fiyat hedefi veya yatırım tavsiyesi verme. En fazla 300 kelime.")
+        import requests
+        hdr = {"x-goog-api-key": gk, "Content-Type": "application/json"}
+        adaylar = [st.secrets.get("GEMINI_MODEL")] if st.secrets.get("GEMINI_MODEL") else []
+        adaylar += ["gemini-2.5-flash", "gemini-2.0-flash"]
+        govde = {"systemInstruction": {"parts": [{"text": sis}]}, "contents": [{"parts": [{"text": paket}]}],
+                 "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900}}
+        yan = None
+        for m in adaylar:
+            try:
+                rr = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", headers=hdr, json=govde, timeout=60).json()
+                yan = rr["candidates"][0]["content"]["parts"][0]["text"]; st.caption(f"Model: {m}"); break
+            except Exception:
+                continue
+        st.markdown(yan or "Yapay zeka yanıt vermedi. Anahtarı ve modeli kontrol et.")
+
+    st.subheader("🗓️ Sepet geçmişi")
+    try:
+        con = E.db()
+        con.execute("CREATE TABLE IF NOT EXISTS portfoy_gecmis(tarih TEXT, symbol TEXT, agirlik REAL, fiyat REAL, PRIMARY KEY(tarih, symbol))")
+        bugun = str(dt.date.today())
+        if not con.execute("SELECT 1 FROM portfoy_gecmis WHERE tarih=?", (bugun,)).fetchone():
+            con.executemany("INSERT OR REPLACE INTO portfoy_gecmis VALUES(?,?,?,?)", [(bugun, r.Sembol, float(r.Agirlik), float(r.Fiyat)) for _, r in P.iterrows()])
+            con.commit()
+        h = pd.read_sql("SELECT * FROM portfoy_gecmis ORDER BY tarih DESC", con); con.close()
+        if len(h):
+            fy = S.set_index("Sembol")["Fiyat"]
+            h["Getiri %"] = ((h.symbol.map(fy) / h.fiyat - 1) * 100).round(1)
+            ozet = h.groupby("tarih").apply(lambda g: pd.Series({"Hisse": len(g), "Ağırlıklı getiri %": round(float((g["Getiri %"] * g.agirlik).sum() / g.agirlik.sum()), 1)}))
+            st.dataframe(ozet.sort_index(ascending=False), use_container_width=True)
+            st.caption("Her gün sepet kaydedilir ve kayıt günündeki fiyata göre bugünkü değişimi gösterilir. Sunucu yeniden başladığında bu geçmiş sıfırlanabilir.")
+    except Exception as ex:
+        st.caption(f"Geçmiş kaydı yapılamadı: {ex}")
+
+with st.expander("🚪 Süzgeçleri geçemeyenler ve nedenleri"):
+    el = T[T.Elendi != ""][["Sembol", "Sektor", "SinyalPuan", "Elendi"]].sort_values("SinyalPuan", ascending=False).head(150)
+    st.dataframe(el, use_container_width=True, hide_index=True)
+
+with st.expander("⚙️ Sistem nasıl çalışıyor?"):
+    st.markdown("""
+1. **Beş motor** her hisseyi ayrı puanlar: Teknik, Değerleme, Kalite, Büyüme, Risk. Bileşik puan bunların ağırlıklı ortalamasıdır.
+2. **Dokuz süzgeç** sırayla uygulanır: likidite, fiyat, veri kalitesi, nakit riski, aşırı ısınma, trend, motor sinyali, motor uzlaşısı, muhasebe riski.
+3. Geçenler bileşik puana göre sıralanır; **sektör sınırı** ile tek sektörde yığılma engellenir.
+4. Ağırlıklar bileşik puan ÷ oynaklık (ATR) ile verilir, tek hisse tavanı uygulanır.
+5. Veri her güncellendiğinde sepet kendiliğinden yeniden hesaplanır. Yapay zeka sadece denetçi olarak yorum yapar, seçimi motorlar yapar.
+
+Bu bir eğitim ve tarama aracıdır; yatırım tavsiyesi değildir.
+""")
