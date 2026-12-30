@@ -7,6 +7,8 @@ except Exception:
     bp = None
 
 MAP = {
+    "Paid In Capital": ["ödenmiş sermaye", "çıkarılmış sermaye"],
+    "Revaluation Fund": ["maddi duran varlık yeniden değerleme art", "yeniden değerleme art", "yeniden değerleme"],
     "Total Assets": ["toplam varlıklar", "toplam aktifler", "toplam aktif"],
     "Current Assets": ["dönen varlıklar"],
     "Current Liabilities": ["kısa vadeli yükümlülükler"],

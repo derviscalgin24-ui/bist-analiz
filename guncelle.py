@@ -15,14 +15,14 @@ def pack():
 
 def taze_olanlar():
     con = K._init(); rows = con.execute("SELECT symbol, j, updated FROM quality").fetchall(); con.close()
-    return {s for s, j, u in rows if '"mig": 7' in (j or "") and time.time() - (u or 0) < HAFTA}
+    return {s for s, j, u in rows if '"mig": 8' in (j or "") and time.time() - (u or 0) < HAFTA}
 
 def isaretle(syms):
     con = K._init()
     for s in syms:
         r = con.execute("SELECT j FROM quality WHERE symbol=?", (s,)).fetchone()
         if r:
-            try: d = json.loads(r[0]); d["mig"] = 7; con.execute("UPDATE quality SET j=? WHERE symbol=?", (json.dumps(d), s))
+            try: d = json.loads(r[0]); d["mig"] = 8; con.execute("UPDATE quality SET j=? WHERE symbol=?", (json.dumps(d), s))
             except Exception: pass
     con.commit(); con.close()
 

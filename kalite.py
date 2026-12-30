@@ -152,6 +152,11 @@ def _bp_ready(b):
     return bs, fin, cf
 
 def _bp_extras(res, bs, fin, info):
+    eq_, pc_, yd_ = _g(bs, ["Stockholders Equity"]), _g(bs, ["Paid In Capital"]), _g(bs, ["Revaluation Fund"])
+    res["Ozkaynak"], res["OdenmisSermaye"], res["YDF"] = (None if pd.isna(x) else x for x in (eq_, pc_, yd_))
+    if pd.notna(pc_) and pc_ > 0:
+        if pd.notna(yd_): res["YDFOran"] = yd_ / pc_ * 100
+        if pd.notna(eq_): res["BedelsizPot"] = (eq_ - pc_) / pc_ * 100
     mc = info.get("marketCap"); debt, cash = _g(bs, ["Total Debt"]), _g(bs, ["Cash And Cash Equivalents"])
     rev, ebitda = _g(fin, ["Total Revenue"]), _g(fin, ["EBITDA"])
     if mc and pd.notna(mc):
@@ -195,7 +200,7 @@ def load_all():
     for s, j in rows:
         d = json.loads(j); d["Sembol"] = s; out.append(d)
     df = pd.DataFrame(out)
-    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout", "ROIC", "ROA", "NetBorcFAVOK", "FaizKarsilama", "CariOran", "PEG", "FDFAVOK", "FDSatis", "PDSatis", "TemettuVerim", "PiyasaDeg", "BrutMarj", "FaalMarj", "NetMarj", "BorcOzkaynak", "HizliOran"]:
+    for c in ["Altman", "Piotroski", "Beneish", "CFO", "FCF", "BorcDeg", "FK", "PDDD", "Buyume", "KarBuyume", "EPS", "BVPS", "Shares", "Beta", "ROEraw", "Payout", "ROIC", "ROA", "NetBorcFAVOK", "FaizKarsilama", "CariOran", "PEG", "FDFAVOK", "FDSatis", "PDSatis", "TemettuVerim", "PiyasaDeg", "BrutMarj", "FaalMarj", "NetMarj", "BorcOzkaynak", "HizliOran", "Ozkaynak", "OdenmisSermaye", "YDF", "YDFOran", "BedelsizPot"]:
         if c in df: df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 
