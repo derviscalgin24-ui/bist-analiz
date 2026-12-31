@@ -218,16 +218,23 @@ else:
     gk = st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None
     if not gk:
         st.caption("Yapay zeka yorumu için Streamlit Secrets bölümüne GEMINI_API_KEY ekli olmalı. Motorlar anahtarsız da çalışır.")
-    elif st.button("Sepeti yapay zekaya denetlet"):
+    elif st.button("Sepeti yapay zekaya puanlat ve yorumlat"):
         P2 = P.copy(); P2["Stop2ATR"] = P2.Fiyat * (1 - 2 * P2.ATRyuzde / 100)
         kol_ = ["Sembol", "Sektor", "Agirlik", "SinyalPuan", "TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan", "Celiski",
                 "FK", "PDDD", "ROEraw", "PiyasaDeg", "IslemHacmi", "RSI", "ATRyuzde", "Stop2ATR", "G1A", "G3A", "Gerekce"]
         paket = (f"Model sepet (BIST). Ortalama ikili korelasyon (90 gün): {kor:.2f}. Enflasyon varsayımı %{a['enf']*100:.0f}. "
                  "Değerleme bankalarda PD/DD, F/K ve ROE ile, diğerlerinde sektör içi sıralamayla hesaplandı; büyüme reel (enflasyondan arındırılmış). "
                  "PiyasaDeg TL, IslemHacmi milyon TL, Stop2ATR risk referansıdır.\n" + P2[[k_ for k_ in kol_ if k_ in P2]].round(2).to_csv(index=False))
-        sis = ("Sen sepet risk denetçisisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe yaz. Sektör yoğunlaşması, oynaklık, "
-               "motorlar arası çelişki, şişmiş enflasyonlu getiriler ve verinin sınırlarını madde madde değerlendir. Al/sat çağrısı, "
-               "kesin fiyat hedefi veya yatırım tavsiyesi verme. En fazla 300 kelime.")
+        sis = ("Sen sepet risk denetçisisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe ve sade yaz. Çıktıyı şu başlıklarla ver: "
+               "1) Genel puan: 100 üzerinden tek puan ve tek cümle gerekçe. "
+               "2) Alt puanlar (her biri 10 üzerinden, kısa gerekçeli): Çeşitlendirme (sektör dağılımı, korelasyon), Risk/oynaklık (ATR, stop referansı), "
+               "Motor uyumu (olumlu motor sayısı, çelişki), Değerleme ve kalite, Büyüme ve getiri sürdürülebilirliği (enflasyondan arındırma), Veri güvenilirliği. "
+               "3) Güçlü yönler: en çok 3 madde. "
+               "4) Eksikler ve zayıf noktalar: sepette olmayan ya da zayıf kalan unsurlar (örneğin eksik sektör, yoğunlaşma, eksik veri, tek hisse ağırlığı, "
+               "çelişkili hisseler); hisse bazında belirt. "
+               "5) Hisse hisse kısa yorum: her hisse için tek satır. "
+               "6) Sepeti iyileştirmek için hangi süzgeç ayarlarının gözden geçirilebileceği. "
+               "Al/sat çağrısı, kesin fiyat hedefi veya yatırım tavsiyesi verme; bunun model çıktısı olduğunu en sonda tek cümleyle belirt. En fazla 600 kelime.")
         import requests
         hdr = {"x-goog-api-key": gk, "Content-Type": "application/json"}
         adaylar = [st.secrets.get("GEMINI_MODEL")] if st.secrets.get("GEMINI_MODEL") else []
