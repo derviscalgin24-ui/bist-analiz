@@ -3,8 +3,10 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 YESIL, KIRMIZI = "#16a34a", "#dc2626"
-SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Al-Sat işaretleri", "Hacim", "RSI", "MACD"]
+SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Al-Sat işaretleri", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları", "Hacim", "RSI", "MACD"]
 VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Destek/Direnç", "Hacim"]
+RADAR_OPS = {"Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları"}
+RADAR_VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "Destek/Direnç", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Hacim", "RSI"]
 FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
 
 
@@ -31,7 +33,7 @@ def config(dokun=False):
     return {"displayModeBar": False, "staticPlot": True}
 
 
-def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=False, sinyal=None):
+def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=False, sinyal=None, analiz=None, formasyon=None):
     secenek = set(VARSAYILAN if secenek is None else secenek)
     d = d.dropna(subset=["close"])
     t = d.iloc[-bars:]
@@ -114,6 +116,67 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
         fig.add_trace(go.Scatter(x=ix[by.values], y=t.low[by.values] * 0.985, mode="markers", name="AL", marker=dict(symbol="triangle-up", size=11, color=YESIL, line=dict(color="white", width=1))), row=1, col=1)
         fig.add_trace(go.Scatter(x=ix[sl.values], y=t.high[sl.values] * 1.015, mode="markers", name="SAT", marker=dict(symbol="triangle-down", size=11, color=KIRMIZI, line=dict(color="white", width=1))), row=1, col=1)
 
+    def tarih(i):
+        return d.index[i] if 0 <= i < len(d) else None
+    gor = lambda dt: dt is not None and dt >= ix[0]
+    if analiz is not None and (RADAR_OPS & secenek):
+        if "Uyumsuzluk sinyalleri" in secenek:
+            say = {1: 0, -1: 0}
+            for dv in analiz.get("div", []):
+                t1, t2 = tarih(dv["i1"]), tarih(dv["i2"])
+                if not (gor(t1) and gor(t2)):
+                    continue
+                yukari = dv["yon"] > 0; renk = YESIL if yukari else KIRMIZI; k = "low" if dv["kind"] == "dip" else "high"
+                fig.add_trace(go.Scatter(x=[t1, t2], y=[d[k].iloc[dv["i1"]], d[k].iloc[dv["i2"]]], mode="lines", line=dict(color=renk, width=2.2, dash="dot"), showlegend=False, hoverinfo="skip"), row=1, col=1)
+                for ri, kk in enumerate(alt, start=2):
+                    if kk == dv["ind"]:
+                        arr = d.rsi if kk == "RSI" else d.macd
+                        fig.add_trace(go.Scatter(x=[t1, t2], y=[arr.iloc[dv["i1"]], arr.iloc[dv["i2"]]], mode="lines+markers", line=dict(color=renk, width=2.2), showlegend=False, hoverinfo="skip"), row=ri, col=1)
+                say[dv["yon"]] += 1
+                kayma = 0.035 * (say[dv["yon"]] - 1)
+                y0 = float(d.low.iloc[dv["i2"]]) * (0.965 - kayma) if yukari else float(d.high.iloc[dv["i2"]]) * (1.035 + kayma)
+                fig.add_trace(go.Scatter(x=[t2], y=[y0], mode="markers+text", text=[("AL sinyali · " if yukari else "SAT sinyali · ") + dv["tip"]], textposition="bottom center" if yukari else "top center",
+                                         textfont=dict(size=10, color=renk), showlegend=False, marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=15, color=renk, line=dict(color="white", width=1.5)),
+                                         hovertemplate=dv["ack"] + "<extra></extra>"), row=1, col=1)
+                lo, hi = min(lo, y0 * 0.97), max(hi, y0 * 1.03)
+        if "Tuzaklar" in secenek:
+            for tp in analiz.get("traps", []):
+                dt = tarih(tp["idx"])
+                if not gor(dt):
+                    continue
+                yukari = tp["yon"] > 0; renk = YESIL if yukari else KIRMIZI; j = tp["idx"]
+                y0 = float(d.low.iloc[j]) * 0.955 if yukari else float(d.high.iloc[j]) * 1.045
+                fig.add_shape(type="line", x0=dt, x1=ix[-1], y0=tp["seviye"], y1=tp["seviye"], line=dict(color=renk, width=1.2, dash="dot"), row=1, col=1)
+                fig.add_trace(go.Scatter(x=[dt], y=[y0], mode="markers+text", text=[tp["tip"].split(" (")[0] + (" → yükseliş olasılığı" if yukari else " → düşüş olasılığı")],
+                                         textposition="bottom center" if yukari else "top center", textfont=dict(size=10, color=renk), showlegend=False,
+                                         marker=dict(symbol="star", size=16, color=renk, line=dict(color="white", width=1)), hovertemplate=tp["ack"] + "<extra></extra>"), row=1, col=1)
+                lo, hi = min(lo, y0 * 0.97), max(hi, y0 * 1.03)
+        if "Mum formasyonları" in secenek:
+            for cd in analiz.get("candles", []):
+                dt = tarih(cd["idx"])
+                if not gor(dt):
+                    continue
+                renk = YESIL if cd["yon"] > 0 else KIRMIZI if cd["yon"] < 0 else "#6b7280"
+                fig.add_trace(go.Scatter(x=[dt], y=[float(d.high.iloc[cd["idx"]]) * 1.02], mode="markers+text", text=[cd["ad"]], textposition="top center",
+                                         textfont=dict(size=9, color=renk), marker=dict(size=7, color=renk), showlegend=False, hoverinfo="skip"), row=1, col=1)
+        ozet = f"Radar: {analiz.get('sinyal', '')} (puan {analiz.get('puan', 0):+.0f})"
+        fig.add_annotation(xref="paper", yref="paper", x=1, y=1.0, yanchor="bottom", xanchor="right", text=ozet, showarrow=False, font=dict(size=12, color="#374151"))
+    if "Formasyonlar" in secenek and formasyon:
+        fl = sorted(formasyon, key=lambda p: -p.get("Guven", 0))[:2]
+        for p in fl:
+            renk = YESIL if p["Yon"] == "Yükseliş" else KIRMIZI if p["Yon"] == "Düşüş" else "#6b7280"
+            x0 = ix[max(0, len(ix) - 45)]
+            for ad_, k_, st_ in [("Seviye", "Seviye", "dash"), ("Hedef", "Hedef", "dot"), ("İptal", "Iptal", "dot")]:
+                v_ = p.get(k_)
+                if v_ is None or not np.isfinite(v_):
+                    continue
+                fig.add_shape(type="line", x0=x0, x1=ix[-1], y0=v_, y1=v_, line=dict(color=renk if ad_ != "İptal" else "#6b7280", width=1.3, dash=st_), row=1, col=1)
+                fig.add_annotation(x=x0, y=v_, text=f"{p['Formasyon']} {ad_.lower()} {v_:.2f}", showarrow=False, xanchor="left", yanchor="bottom", font=dict(size=10, color=renk if ad_ != "İptal" else "#6b7280"), row=1, col=1)
+                if abs(v_ / son - 1) < 0.3:
+                    lo, hi = min(lo, v_), max(hi, v_)
+        ft = " | ".join(f"{p['Formasyon']} ({p['Yon']}, {p['Durum']}, güven %{p['Guven']})" for p in fl)
+        fig.add_annotation(xref="paper", yref="paper", x=0, y=0.0 if False else 1.0, yanchor="top", xanchor="left", yshift=-4, text="Formasyon: " + ft, showarrow=False, font=dict(size=11, color="#374151"), bgcolor="rgba(255,255,255,0.7)")
+
     fig.add_hline(y=son, line=dict(color="#6b7280", dash="dot", width=1), annotation_text=f"{son:.2f}", annotation_position="top right", annotation_font=dict(size=12), row=1, col=1)
     pad = (hi - lo) * 0.06
     fig.update_yaxes(range=[lo - pad, hi + pad], row=1, col=1)
@@ -159,7 +222,19 @@ def ciz_hisse(full, sym, bars, secenek):
         sinyal = E.signals(full)
     except Exception:
         pass
-    return ciz(full, sym, bars, secenek, sup, res, stop, False, sinyal)
+    analiz = formasyon = None
+    if RADAR_OPS & set(secenek or []):
+        try:
+            import radar as RD
+            analiz = RD.analyze(full)
+        except Exception:
+            pass
+        try:
+            import patterns as PTN
+            formasyon = PTN.detect(full)
+        except Exception:
+            pass
+    return ciz(full, sym, bars, secenek, sup, res, stop, False, sinyal, analiz, formasyon)
 
 
 def temiz(sym, bars=130, freq="D", secenek=None):
@@ -174,5 +249,11 @@ def temiz(sym, bars=130, freq="D", secenek=None):
             stop = float(d.close.iloc[-1] - 2 * d.atr.iloc[-1])
         except Exception:
             pass
-        return ciz(d, sym, bars, secenek, sup, res, stop, True, None)
+        analiz = None
+        if RADAR_OPS & set(secenek or []):
+            try:
+                analiz = RD.analyze(d, (4, 13))
+            except Exception:
+                pass
+        return ciz(d, sym, bars, secenek, sup, res, stop, True, None, analiz, None)
     return ciz_hisse(E.indicators(df), sym, bars, secenek)

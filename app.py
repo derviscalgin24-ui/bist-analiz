@@ -460,8 +460,11 @@ with tabs[14]:
             rs_ = h1.selectbox("Hisse", list(S.Sembol), key="radar_s")
             fr_ = h2.radio("Grafik", ["Günlük (yakın vade)", "Haftalık (orta/uzak vade)"], key="radar_f")
             try:
-                fig_, a_ = RD.chart(rs_, freq="W" if fr_.startswith("Haftalık") else "D")
-                st.plotly_chart(fig_, use_container_width=True, config=CFG)
+                import grafik as GR
+                ind_ = st.multiselect("Göstergeler ve sinyaller", GR.SECENEKLER, default=GR.RADAR_VARSAYILAN, key="radar_ind")
+                st.plotly_chart(GR.temiz(rs_, 130, "W" if fr_.startswith("Haftalık") else "D", ind_), use_container_width=True, config=GR.config(touch))
+                st.caption("🔺 yeşil üçgen: yükseliş yönlü sinyal (boğa uyumsuzluğu), 🔻 kırmızı üçgen: düşüş yönlü sinyal (ayı uyumsuzluğu), ⭐ yıldız: tuzak. "
+                           "Noktalı çizgi uyumsuzluğun fiyat ve gösterge üzerindeki izidir. Formasyonlarda ince çizgiler boyun, hedef ve iptal seviyesidir. Model sinyalidir, yatırım tavsiyesi değildir.")
                 d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
                 uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
                 for tp_ in ay_["traps"]:
