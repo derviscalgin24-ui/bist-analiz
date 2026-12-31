@@ -3,7 +3,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 YESIL, KIRMIZI = "#16a34a", "#dc2626"
-SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Al-Sat işaretleri", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları", "Hacim", "RSI", "MACD"]
+SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Trend içi giriş sinyalleri", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları", "Hacim", "RSI", "MACD"]
 VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Destek/Direnç", "Hacim"]
 RADAR_OPS = {"Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları"}
 RADAR_VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "Destek/Direnç", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Hacim", "RSI"]
@@ -25,6 +25,67 @@ def supertrend(d, n=10, m=3.0):
     out = pd.DataFrame({"hat": hat, "yon": yon}, index=d.index)
     out.iloc[:n] = np.nan
     return out
+
+
+def sinyaller(d):
+    st = supertrend(d); yon = st.yon; c = d.close
+    flip_up = (yon == 1) & (yon.shift() == -1); flip_dn = (yon == -1) & (yon.shift() == 1)
+    up_pb = (yon == 1) & (c > d.ema20) & (c.shift() <= d.ema20.shift()) & (c > d.ema50) & ~flip_up
+    dn_pb = (yon == -1) & (c < d.ema20) & (c.shift() >= d.ema20.shift()) & (c < d.ema50) & ~flip_dn
+    return pd.DataFrame({"yon": yon, "hat": st.hat, "flip_up": flip_up.fillna(False), "flip_dn": flip_dn.fillna(False), "up_pb": up_pb.fillna(False), "dn_pb": dn_pb.fillna(False)}, index=d.index)
+
+
+def _ist(d, maske, yukari, h=10):
+    c = d.close.to_numpy(float); idx = np.where(maske.to_numpy(bool))[0]
+    r = np.array([(c[i + h] / c[i] - 1) * 100 for i in idx if i + h < len(c)])
+    if len(r) == 0:
+        return None
+    return len(r), float(r.mean()), float(((r > 0) if yukari else (r < 0)).mean() * 100)
+
+
+def panel(sym):
+    import streamlit as st
+    import engine as E
+    import radar as RD
+    df = E.prices(sym)
+    d = E.indicators(df)
+    try:
+        w = RD.haftalik(df)
+    except Exception:
+        w = None
+    sg = sinyaller(d); x = d.iloc[-1]
+    sat = []
+    yk = float(sg.yon.dropna().iloc[-1]) if sg.yon.notna().any() else np.nan
+    sat.append(("Kısa vade (günlük)", yk, "SuperTrend (ATR 10, çarpan 3) yönü; fiyat EMA20 " + ("üstünde" if x.close > x.ema20 else "altında")))
+    if w is not None and len(w) > 30:
+        yw = float(supertrend(w).yon.dropna().iloc[-1])
+        sat.append(("Orta vade (haftalık)", yw, "Haftalık SuperTrend yönü"))
+    sl = float(d.ema200.iloc[-1] / d.ema200.iloc[-21] - 1) * 100 if len(d) > 221 else np.nan
+    yu = 1.0 if x.close > x.ema200 and (np.isnan(sl) or sl >= 0) else -1.0 if x.close < x.ema200 and (np.isnan(sl) or sl <= 0) else 0.0
+    sat.append(("Uzun vade (EMA200)", yu, f"Fiyat EMA200 {'üstünde' if x.close > x.ema200 else 'altında'}" + ("" if np.isnan(sl) else f"; EMA200 eğimi son 1 ayda %{sl:+.1f}")))
+    ad = lambda v: "🟢 Yükseliş" if v == 1 else "🔴 Düşüş" if v == -1 else "🟡 Yatay/karışık"
+    st.markdown("**Zaman dilimlerinin uyumu**")
+    st.dataframe(pd.DataFrame([(a, ad(v), n) for a, v, n in sat], columns=["Zaman dilimi", "Yön", "Dayanak"]), hide_index=True, use_container_width=True)
+    ys = [v for _, v, _ in sat]
+    if all(v == 1 for v in ys):
+        st.success("Üç zaman dilimi de yükseliş yönünde: sinyaller uyumlu.")
+    elif all(v == -1 for v in ys):
+        st.error("Üç zaman dilimi de düşüş yönünde: yükseliş sinyalleri trendin aksine, zayıf kalır.")
+    else:
+        st.warning("Zaman dilimleri farklı yönde: kısa vadeli hareket büyük trendin aksine olabilir. Kısa vadeli yükseliş sinyalleri düşüş trendinde sık başarısız olur; teyit bekle.")
+    tdv = sg[sg.flip_up | sg.flip_dn]
+    if len(tdv):
+        son = tdv.index[-1]; yon = "Yükseliş" if sg.loc[son, "flip_up"] else "Düşüş"
+        gun = len(d) - 1 - d.index.get_loc(son); gt = (float(x.close) / float(d.close.loc[son]) - 1) * 100
+        st.info(f"Son trend dönüşü: {yon} trendi başladı ({son.strftime('%d.%m.%Y')}, {gun} gün önce); sinyalden bugüne %{gt:+.1f}. Veri tarihi: {d.index[-1].strftime('%d.%m.%Y')}.")
+    dd = d.tail(750); sd = sg.tail(750)
+    rows = []
+    for ad_, m, y in [("Yükseliş trendi başladı", sd.flip_up, True), ("Düşüş trendi başladı", sd.flip_dn, False), ("Trend içi AL (geri çekilme sonrası)", sd.up_pb, True), ("Trend içi SAT (tepki sonrası)", sd.dn_pb, False)]:
+        s_ = _ist(dd, m, y)
+        rows.append((ad_, "-" if s_ is None else s_[0], "-" if s_ is None else f"%{s_[1]:+.1f}", "-" if s_ is None else f"%{s_[2]:.0f}"))
+    st.markdown("**Bu hissede sinyaller geçmişte nasıl çalıştı? (son ~3 yıl, 10 gün sonrası)**")
+    st.dataframe(pd.DataFrame(rows, columns=["Sinyal", "Adet", "Ort. 10 gün getiri", "Sinyal yönünde sonuçlanma"]), hide_index=True, use_container_width=True)
+    st.caption("Sonuçlanma oranı: AL sinyallerinde fiyatın 10 gün sonra yükselmiş, SAT sinyallerinde düşmüş olma yüzdesi. Adet azsa istatistik güvenilmezdir. Geçmiş sonuç gelecek için garanti değildir; yatırım tavsiyesi değildir.")
 
 
 def config(dokun=False):
@@ -111,52 +172,33 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
             fig.add_hline(y=stop, line=dict(color="#6b7280", dash="dot", width=1.2), annotation_text=f"Zarar-kes {stop:.2f}", annotation_position="bottom right", annotation_font=dict(color="#6b7280", size=11), row=1, col=1)
             lo = min(lo, stop)
 
-    if "Al-Sat işaretleri" in secenek and sinyal is not None:
-        by, sl = sinyal[0].reindex(ix).fillna(False).astype(bool).to_numpy(), sinyal[1].reindex(ix).fillna(False).astype(bool).to_numpy()
-        try:
-            yon_t = supertrend(d).reindex(ix).yon.to_numpy()
-        except Exception:
-            yon_t = np.full(len(ix), np.nan)
-        cl = t.close.to_numpy(float)
-
-        def ileri(j):
-            return (cl[j + 10] / cl[j] - 1) * 100 if j + 10 < len(cl) else np.nan
-
-        gruplar = {"AL (trend uyumlu)": ([], [], [], "triangle-up", YESIL, 12, 0.985, True), "SAT (trend uyumlu)": ([], [], [], "triangle-down", KIRMIZI, 12, 1.015, True),
-                   "AL (trend aleyhine, zayıf)": ([], [], [], "diamond-open", "#9ca3af", 8, 0.985, False), "SAT (trend aleyhine, zayıf)": ([], [], [], "diamond-open", "#9ca3af", 8, 1.015, False)}
-        for j in range(len(ix)):
-            for mask, yukari in ((by, True), (sl, False)):
-                if not mask[j]:
-                    continue
-                uyum = (yon_t[j] == 1) if yukari else (yon_t[j] == -1)
-                ad = ("AL" if yukari else "SAT") + (" (trend uyumlu)" if uyum else " (trend aleyhine, zayıf)")
-                xs, ys, tx = gruplar[ad][0], gruplar[ad][1], gruplar[ad][2]
-                xs.append(ix[j]); ys.append(float(t.low.iloc[j]) * gruplar[ad][6] if yukari else float(t.high.iloc[j]) * gruplar[ad][6])
-                r10 = ileri(j)
-                tx.append(("AL" if yukari else "SAT") + " sinyali · 10 bar sonrası: " + ("henüz yok" if np.isnan(r10) else f"%{r10:+.1f}"))
-        for ad, (xs, ys, tx, sem, renk, boy, _, dolu) in gruplar.items():
-            if xs:
-                mk = dict(symbol=sem, size=boy, color=renk) if dolu else dict(symbol=sem, size=boy, color=renk, line=dict(color=renk, width=1.5))
-                if dolu:
-                    mk["line"] = dict(color="white", width=1)
-                fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=ad, marker=mk, text=tx, hovertemplate="%{text}<extra></extra>"), row=1, col=1)
+    if "Trend içi giriş sinyalleri" in secenek and len(d) > 60:
+        sg = sinyaller(d).reindex(ix)
+        for ad, kol, sem, renk, ky, kat in [("Trend içi AL (geri çekilme sonrası)", "up_pb", "circle", YESIL, 0.975, 1), ("Trend içi SAT (tepki sonrası)", "dn_pb", "circle", KIRMIZI, 1.025, -1)]:
+            m = sg[kol].fillna(False).to_numpy(bool)
+            if m.any():
+                xs = ix[m]; ys = (t.low[m] * ky) if kat > 0 else (t.high[m] * ky)
+                fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=ad, marker=dict(symbol="triangle-up" if kat > 0 else "triangle-down", size=9, color=renk, opacity=0.9),
+                                         text=[f"{ad}: genel trendle aynı yönde giriş" for _ in xs], hovertemplate="%{text}<extra></extra>"), row=1, col=1)
 
     def tarih(i):
         return d.index[i] if 0 <= i < len(d) else None
     gor = lambda dt: dt is not None and dt >= ix[0]
     if analiz is not None and (RADAR_OPS & secenek):
         if "Uyumsuzluk sinyalleri" in secenek:
+            try:
+                yt = float(supertrend(d).yon.dropna().iloc[-1])
+            except Exception:
+                yt = 0.0
             say = {1: 0, -1: 0}
             for dv in analiz.get("div", []):
                 t1, t2 = tarih(dv["i1"]), tarih(dv["i2"])
                 if not (gor(t1) and gor(t2)):
                     continue
-                yukari = dv["yon"] > 0; renk = YESIL if yukari else KIRMIZI; k = "low" if dv["kind"] == "dip" else "high"
-                try:
-                    yt = supertrend(d).yon.iloc[-1]
-                    karsi = (yt == -1) if yukari else (yt == 1)
-                except Exception:
-                    karsi = False
+                yukari = dv["yon"] > 0
+                uyumlu = (yukari and yt == 1) or ((not yukari) and yt == -1)
+                renk = (YESIL if yukari else KIRMIZI) if uyumlu else "#f59e0b"
+                k = "low" if dv["kind"] == "dip" else "high"
                 fig.add_trace(go.Scatter(x=[t1, t2], y=[d[k].iloc[dv["i1"]], d[k].iloc[dv["i2"]]], mode="lines", line=dict(color=renk, width=2.2, dash="dot"), showlegend=False, hoverinfo="skip"), row=1, col=1)
                 for ri, kk in enumerate(alt, start=2):
                     if kk == dv["ind"]:
@@ -165,9 +207,10 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
                 say[dv["yon"]] += 1
                 kayma = 0.035 * (say[dv["yon"]] - 1)
                 y0 = float(d.low.iloc[dv["i2"]]) * (0.965 - kayma) if yukari else float(d.high.iloc[dv["i2"]]) * (1.035 + kayma)
-                fig.add_trace(go.Scatter(x=[t2], y=[y0], mode="markers+text", text=[("Yükseliş uyarısı · " if yukari else "Düşüş uyarısı · ") + dv["tip"] + ("" if karsi is False else " · trend aleyhine")], textposition="bottom center" if yukari else "top center",
-                                         textfont=dict(size=10, color=renk), showlegend=False, marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=15, color=renk, opacity=0.55 if karsi else 1.0, line=dict(color="white", width=1.5)),
-                                         hovertemplate=dv["ack"] + (" Uyarı: genel trend bu sinyalin aksine, teyit bekle." if karsi else "") + "<extra></extra>"), row=1, col=1)
+                etiket = ("Yükseliş" if yukari else "Düşüş") + (" devam sinyali" if uyumlu else " dönüş uyarısı (trend aleyhine, teyit bekle)")
+                fig.add_trace(go.Scatter(x=[t2], y=[y0], mode="markers+text", text=[etiket + " · " + dv["tip"]], textposition="bottom center" if yukari else "top center",
+                                         textfont=dict(size=10, color=renk), showlegend=False, marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=14, color=renk, line=dict(color="white", width=1.5)),
+                                         hovertemplate=dv["ack"] + "<extra></extra>"), row=1, col=1)
                 lo, hi = min(lo, y0 * 0.97), max(hi, y0 * 1.03)
         if "Tuzaklar" in secenek:
             for tp in analiz.get("traps", []):

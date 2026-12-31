@@ -156,6 +156,10 @@ with tabs[1]:
         st.plotly_chart(GR.ciz_hisse(full, s, n, ind), use_container_width=True, config=GR.config(touch))
         st.caption("Bollinger: mavi bant 20 günlük ortalamanın ±2 standart sapmasıdır; fiyat üst banda yakınsa aşırı alım, alt banda yakınsa aşırı satım göstergesi olabilir. "
                    "Fibonacci: seçili dönemin en düşük ve en yüksek noktasına göre otomatik çizilir; sarı alan 0,382-0,618 düzeltme bölgesidir.")
+        try:
+            GR.panel(s)
+        except Exception as ex_:
+            st.caption(f"Sinyal özeti hazırlanamadı: {ex_}")
     except Exception as ex:
         st.caption(f"Grafik çizilemedi: {ex}")
     st.markdown("#### Gösterge oylaması")
@@ -463,8 +467,12 @@ with tabs[14]:
                 import grafik as GR
                 ind_ = st.multiselect("Göstergeler ve sinyaller", GR.SECENEKLER, default=GR.RADAR_VARSAYILAN, key="radar_ind")
                 st.plotly_chart(GR.temiz(rs_, 130, "W" if fr_.startswith("Haftalık") else "D", ind_), use_container_width=True, config=GR.config(touch))
-                st.markdown(":green[▲ Yeşil üçgen]: yükseliş yönlü sinyal veya uyarı. :red[▼ Kırmızı üçgen]: düşüş yönlü sinyal veya uyarı. ⭐ Yıldız: tuzak. :gray[◇ Gri baklava]: genel trendin aksine, zayıf sinyal. "
-                            "Noktalı çizgi uyumsuzluğun fiyat ve gösterge üzerindeki izidir. Sinyal üzerine gelince 10 bar sonraki getiri görünür. Düşüş trendinde gelen yükseliş sinyalleri sık başarısız olur; teyit bekle. Model sinyalidir, yatırım tavsiyesi değildir.")
+                st.markdown(":green[▲ Yeşil]: yükseliş yönlü. :red[▼ Kırmızı]: düşüş yönlü. :orange[Turuncu]: genel trendin aksine dönüş uyarısı, teyit bekle. ⭐ Yıldız: tuzak. "
+                            "Büyük üçgen ve çizgi: trend başlangıcı. Küçük üçgen: trendle aynı yönde giriş (geri çekilme/tepki sonrası). Noktalı çizgi: uyumsuzluğun izi. Model sinyalidir, yatırım tavsiyesi değildir.")
+                try:
+                    GR.panel(rs_)
+                except Exception as ex_:
+                    st.caption(f"Sinyal özeti hazırlanamadı: {ex_}")
                 d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
                 uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
                 for tp_ in ay_["traps"]:
