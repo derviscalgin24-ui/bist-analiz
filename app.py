@@ -75,6 +75,9 @@ CFG = {"displayModeBar": False, "scrollZoom": False} if touch else {"staticPlot"
 @st.cache_data(ttl=1800)
 def get_scores(): return E.all_scores()
 S = get_scores()
+if S is None or S.empty or "Sektor" not in S.columns:
+    st.warning("Veri tabanı boş görünüyor (son güncelleme: yok). Soldaki \"🔄 Şimdi güncelle\" düğmesine bas; ilk güncelleme 10-15 dakika sürebilir. Depoda bist.db.gz dosyası varsa Reboot app sonrası otomatik yüklenir.")
+    st.stop()
 if len(S) and "IslemHacmi" not in S.columns:
     st.cache_data.clear(); S = E.all_scores()
     if "IslemHacmi" not in S.columns:
