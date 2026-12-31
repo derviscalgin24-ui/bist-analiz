@@ -10,6 +10,9 @@ if os.path.exists(_GZ) and (not os.path.exists(E.DB) or os.path.getmtime(_GZ) > 
 E.db().close()
 
 st.set_page_config(page_title="Bölünme / Bedelsiz Potansiyeli", layout="wide")
+import kilit as _KL
+_KL.kur()
+
 st.title("✂️ Bölünme / Bedelsiz Potansiyeli")
 st.caption("Kural tabanlı bir tarama aracıdır. Bölünme ve bedelsiz kararını şirket yönetimi ve SPK verir; bu skor tahmin değil, "
            "'fiyat yüksek ve bedelsiz kapasitesi geniş' olan hisseleri öne çıkarır. Yatırım tavsiyesi değildir.")

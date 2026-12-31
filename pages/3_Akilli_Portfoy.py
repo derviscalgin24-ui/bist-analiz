@@ -10,6 +10,9 @@ if os.path.exists(_GZ) and (not os.path.exists(E.DB) or os.path.getmtime(_GZ) > 
 E.db().close()
 
 st.set_page_config(page_title="Akıllı Portföy", layout="wide")
+import kilit as _KL
+_KL.kur()
+
 st.title("🧠 Akıllı Portföy (Model Sepet)")
 st.caption("Birden çok motorun ortak süzgecinden geçen hisselerden otomatik oluşturulan örnek sepet. Veri güncellendikçe kendiliğinden yenilenir. "
            "Bu bir model çıktısıdır, yatırım tavsiyesi değildir.")
@@ -143,7 +146,7 @@ def sec(S, a):
 
 with st.sidebar:
     st.header("Sepet ayarları")
-    kilit = st.checkbox("🔒 Ayarları kilitle", value=False, help="Açıkken çubuklar değişmez; yanlışlıkla dokunmayı önler.")
+    kilit = st.session_state.get("genel_kilit", False)
     sl = lambda *x, **k: st.slider(*x, disabled=kilit, **k)
     sn = lambda *x, **k: st.number_input(*x, disabled=kilit, **k)
     sc = lambda *x, **k: st.checkbox(*x, disabled=kilit, **k)

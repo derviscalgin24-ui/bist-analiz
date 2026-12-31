@@ -13,6 +13,9 @@ SYM = set(ALL_SYMBOLS)
 
 st.set_page_config(page_title="Olay Radarı + Yapay Zeka", layout="wide")
 
+import kilit as _KL
+_KL.kur()
+
 KAT = {
     "Temettü": {"q": ["temettü KAP hisse", "kâr payı dağıtım kararı hisse"], "kw": ["temettü", "kâr payı", "kar payı", "nakit kâr", "nakit temettü"]},
     "Geri alım": {"q": ["pay geri alım programı hisse", "hisse geri alım KAP"], "kw": ["geri alım", "geri alim", "geri alacak"]},
