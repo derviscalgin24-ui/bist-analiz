@@ -143,20 +143,24 @@ def sec(S, a):
 
 with st.sidebar:
     st.header("Sepet ayarları")
+    kilit = st.checkbox("🔒 Ayarları kilitle", value=False, help="Açıkken çubuklar değişmez; yanlışlıkla dokunmayı önler.")
+    sl = lambda *x, **k: st.slider(*x, disabled=kilit, **k)
+    sn = lambda *x, **k: st.number_input(*x, disabled=kilit, **k)
+    sc = lambda *x, **k: st.checkbox(*x, disabled=kilit, **k)
     a = dict(
-        adet=st.slider("Hisse sayısı", 5, 20, 10),
-        sektor=st.slider("Sektör başına en çok", 1, 5, 2),
-        tavan=st.slider("Tek hisse tavanı (%)", 10, 40, 20) / 100,
-        uzlasi=st.slider("Olumlu motor sayısı (5 üzerinden)", 1, 5, 3),
-        esik=st.slider("Motor olumlu eşiği (puan)", 40, 70, 55),
-        hacim=st.number_input("En az günlük hacim (milyon TL)", 0.0, 1000.0, 20.0, 5.0),
-        fiyat=st.number_input("En az fiyat (TL)", 0.0, 1000.0, 5.0, 1.0),
-        veri=st.slider("En az veri kalitesi (%)", 0, 100, 50),
-        rsi=st.slider("RSI üst sınırı", 60, 90, 75),
-        minpuan=st.slider("En az bileşik puan", 40, 80, 55),
-        celiski=st.slider("En çok motor çelişkisi (puan farkı)", 40, 100, 85),
-        enf=st.slider("Enflasyon varsayımı (%)", 0, 80, 30) / 100,
-        trend=st.checkbox("Fiyat EMA 200 üstünde olsun", True),
+        adet=sl("Hisse sayısı", 5, 20, 10),
+        sektor=sl("Sektör başına en çok", 1, 5, 2),
+        tavan=sl("Tek hisse tavanı (%)", 10, 40, 20) / 100,
+        uzlasi=sl("Olumlu motor sayısı (5 üzerinden)", 1, 5, 3),
+        esik=sl("Motor olumlu eşiği (puan)", 40, 70, 55),
+        hacim=sn("En az günlük hacim (milyon TL)", 0.0, 1000.0, 20.0, 5.0),
+        fiyat=sn("En az fiyat (TL)", 0.0, 1000.0, 5.0, 1.0),
+        veri=sl("En az veri kalitesi (%)", 0, 100, 50),
+        rsi=sl("RSI üst sınırı", 60, 90, 75),
+        minpuan=sl("En az bileşik puan", 40, 80, 55),
+        celiski=sl("En çok motor çelişkisi (puan farkı)", 40, 100, 85),
+        enf=sl("Enflasyon varsayımı (%)", 0, 80, 30) / 100,
+        trend=sc("Fiyat EMA 200 üstünde olsun", True),
     )
     if st.button("Yenile"):
         evren.clear(); st.rerun()
