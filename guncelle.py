@@ -32,6 +32,11 @@ if __name__ == "__main__":
     print("Temel veri...", flush=True); E.update_fund()
     E.mark_update()
     pack(); print("Fiyat paketi hazir", round(time.time() - t0), "sn", flush=True)
+    try:
+        import kar_tarama as KT
+        print("Kar/zarar...", flush=True); KT.update(); pack(); print("Kar/zarar paketi hazir", flush=True)
+    except Exception as ex:
+        print("Kar/zarar hatasi", ex, flush=True)
     done = taze_olanlar(); todo = [s for s in E.SYMBOLS if s not in done]
     print("Kalite icin", len(todo), "hisse islenecek", flush=True)
     for i in range(0, len(todo), 100):
