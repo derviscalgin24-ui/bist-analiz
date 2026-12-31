@@ -1,3 +1,4 @@
+import inspect, os
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
@@ -25,6 +26,20 @@ def kur():
                 setattr(DeltaGenerator, ad, _sar(getattr(DeltaGenerator, ad)))
             if hasattr(st, ad):
                 setattr(st, ad, _sar(getattr(st, ad)))
+        except Exception:
+            pass
+    try:
+        cagiran = os.path.basename(inspect.stack()[1].filename)
+    except Exception:
+        cagiran = ""
+    if cagiran != "app.py":
+        try:
+            st.page_link("app.py", label="Ana sayfaya dön", icon="⬅️")
+        except Exception:
+            pass
+        try:
+            with st.sidebar:
+                st.page_link("app.py", label="Ana sayfaya dön", icon="⬅️")
         except Exception:
             pass
     with st.sidebar:
