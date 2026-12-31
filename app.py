@@ -463,8 +463,8 @@ with tabs[14]:
                 import grafik as GR
                 ind_ = st.multiselect("Göstergeler ve sinyaller", GR.SECENEKLER, default=GR.RADAR_VARSAYILAN, key="radar_ind")
                 st.plotly_chart(GR.temiz(rs_, 130, "W" if fr_.startswith("Haftalık") else "D", ind_), use_container_width=True, config=GR.config(touch))
-                st.caption("🔺 yeşil üçgen: yükseliş yönlü sinyal (boğa uyumsuzluğu), 🔻 kırmızı üçgen: düşüş yönlü sinyal (ayı uyumsuzluğu), ⭐ yıldız: tuzak. "
-                           "Noktalı çizgi uyumsuzluğun fiyat ve gösterge üzerindeki izidir. Formasyonlarda ince çizgiler boyun, hedef ve iptal seviyesidir. Model sinyalidir, yatırım tavsiyesi değildir.")
+                st.markdown(":green[▲ Yeşil üçgen]: yükseliş yönlü sinyal veya uyarı. :red[▼ Kırmızı üçgen]: düşüş yönlü sinyal veya uyarı. ⭐ Yıldız: tuzak. :gray[◇ Gri baklava]: genel trendin aksine, zayıf sinyal. "
+                            "Noktalı çizgi uyumsuzluğun fiyat ve gösterge üzerindeki izidir. Sinyal üzerine gelince 10 bar sonraki getiri görünür. Düşüş trendinde gelen yükseliş sinyalleri sık başarısız olur; teyit bekle. Model sinyalidir, yatırım tavsiyesi değildir.")
                 d_ = RD.E.indicators(RD.E.prices(rs_)); c0_ = float(d_.close.iloc[-1])
                 uf_, ay_ = RD.ufuklar(d_); ek_ = RD.ekstra(d_, R_)
                 for tp_ in ay_["traps"]:

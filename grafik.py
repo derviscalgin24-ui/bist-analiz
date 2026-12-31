@@ -112,9 +112,34 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
             lo = min(lo, stop)
 
     if "Al-Sat işaretleri" in secenek and sinyal is not None:
-        by, sl = sinyal[0].reindex(ix).fillna(False).astype(bool), sinyal[1].reindex(ix).fillna(False).astype(bool)
-        fig.add_trace(go.Scatter(x=ix[by.values], y=t.low[by.values] * 0.985, mode="markers", name="AL", marker=dict(symbol="triangle-up", size=11, color=YESIL, line=dict(color="white", width=1))), row=1, col=1)
-        fig.add_trace(go.Scatter(x=ix[sl.values], y=t.high[sl.values] * 1.015, mode="markers", name="SAT", marker=dict(symbol="triangle-down", size=11, color=KIRMIZI, line=dict(color="white", width=1))), row=1, col=1)
+        by, sl = sinyal[0].reindex(ix).fillna(False).astype(bool).to_numpy(), sinyal[1].reindex(ix).fillna(False).astype(bool).to_numpy()
+        try:
+            yon_t = supertrend(d).reindex(ix).yon.to_numpy()
+        except Exception:
+            yon_t = np.full(len(ix), np.nan)
+        cl = t.close.to_numpy(float)
+
+        def ileri(j):
+            return (cl[j + 10] / cl[j] - 1) * 100 if j + 10 < len(cl) else np.nan
+
+        gruplar = {"AL (trend uyumlu)": ([], [], [], "triangle-up", YESIL, 12, 0.985, True), "SAT (trend uyumlu)": ([], [], [], "triangle-down", KIRMIZI, 12, 1.015, True),
+                   "AL (trend aleyhine, zayıf)": ([], [], [], "diamond-open", "#9ca3af", 8, 0.985, False), "SAT (trend aleyhine, zayıf)": ([], [], [], "diamond-open", "#9ca3af", 8, 1.015, False)}
+        for j in range(len(ix)):
+            for mask, yukari in ((by, True), (sl, False)):
+                if not mask[j]:
+                    continue
+                uyum = (yon_t[j] == 1) if yukari else (yon_t[j] == -1)
+                ad = ("AL" if yukari else "SAT") + (" (trend uyumlu)" if uyum else " (trend aleyhine, zayıf)")
+                xs, ys, tx = gruplar[ad][0], gruplar[ad][1], gruplar[ad][2]
+                xs.append(ix[j]); ys.append(float(t.low.iloc[j]) * gruplar[ad][6] if yukari else float(t.high.iloc[j]) * gruplar[ad][6])
+                r10 = ileri(j)
+                tx.append(("AL" if yukari else "SAT") + " sinyali · 10 bar sonrası: " + ("henüz yok" if np.isnan(r10) else f"%{r10:+.1f}"))
+        for ad, (xs, ys, tx, sem, renk, boy, _, dolu) in gruplar.items():
+            if xs:
+                mk = dict(symbol=sem, size=boy, color=renk) if dolu else dict(symbol=sem, size=boy, color=renk, line=dict(color=renk, width=1.5))
+                if dolu:
+                    mk["line"] = dict(color="white", width=1)
+                fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers", name=ad, marker=mk, text=tx, hovertemplate="%{text}<extra></extra>"), row=1, col=1)
 
     def tarih(i):
         return d.index[i] if 0 <= i < len(d) else None
@@ -127,6 +152,11 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
                 if not (gor(t1) and gor(t2)):
                     continue
                 yukari = dv["yon"] > 0; renk = YESIL if yukari else KIRMIZI; k = "low" if dv["kind"] == "dip" else "high"
+                try:
+                    yt = supertrend(d).yon.iloc[-1]
+                    karsi = (yt == -1) if yukari else (yt == 1)
+                except Exception:
+                    karsi = False
                 fig.add_trace(go.Scatter(x=[t1, t2], y=[d[k].iloc[dv["i1"]], d[k].iloc[dv["i2"]]], mode="lines", line=dict(color=renk, width=2.2, dash="dot"), showlegend=False, hoverinfo="skip"), row=1, col=1)
                 for ri, kk in enumerate(alt, start=2):
                     if kk == dv["ind"]:
@@ -135,9 +165,9 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
                 say[dv["yon"]] += 1
                 kayma = 0.035 * (say[dv["yon"]] - 1)
                 y0 = float(d.low.iloc[dv["i2"]]) * (0.965 - kayma) if yukari else float(d.high.iloc[dv["i2"]]) * (1.035 + kayma)
-                fig.add_trace(go.Scatter(x=[t2], y=[y0], mode="markers+text", text=[("AL sinyali · " if yukari else "SAT sinyali · ") + dv["tip"]], textposition="bottom center" if yukari else "top center",
-                                         textfont=dict(size=10, color=renk), showlegend=False, marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=15, color=renk, line=dict(color="white", width=1.5)),
-                                         hovertemplate=dv["ack"] + "<extra></extra>"), row=1, col=1)
+                fig.add_trace(go.Scatter(x=[t2], y=[y0], mode="markers+text", text=[("Yükseliş uyarısı · " if yukari else "Düşüş uyarısı · ") + dv["tip"] + ("" if karsi is False else " · trend aleyhine")], textposition="bottom center" if yukari else "top center",
+                                         textfont=dict(size=10, color=renk), showlegend=False, marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=15, color=renk, opacity=0.55 if karsi else 1.0, line=dict(color="white", width=1.5)),
+                                         hovertemplate=dv["ack"] + (" Uyarı: genel trend bu sinyalin aksine, teyit bekle." if karsi else "") + "<extra></extra>"), row=1, col=1)
                 lo, hi = min(lo, y0 * 0.97), max(hi, y0 * 1.03)
         if "Tuzaklar" in secenek:
             for tp in analiz.get("traps", []):
