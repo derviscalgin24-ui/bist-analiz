@@ -3,52 +3,140 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 YESIL, KIRMIZI = "#16a34a", "#dc2626"
+SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Al-Sat işaretleri", "Hacim", "RSI", "MACD"]
+VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Destek/Direnç", "Hacim"]
+FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
 
 
-def ciz(d, sym, bars=130, sup=None, res=None, stop=None, rsi=False, haftalik=False, seviye=True):
+def supertrend(d, n=10, m=3.0):
+    h, l, c = d.high.to_numpy(float), d.low.to_numpy(float), d.close.to_numpy(float)
+    pc = np.r_[c[0], c[:-1]]
+    tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc)))
+    atr = pd.Series(tr).ewm(alpha=1 / n, adjust=False).mean().to_numpy()
+    hl2 = (h + l) / 2; ub, lb = hl2 + m * atr, hl2 - m * atr
+    fub, flb = ub.copy(), lb.copy(); yon = np.ones(len(c))
+    for i in range(1, len(c)):
+        fub[i] = ub[i] if (ub[i] < fub[i - 1] or c[i - 1] > fub[i - 1]) else fub[i - 1]
+        flb[i] = lb[i] if (lb[i] > flb[i - 1] or c[i - 1] < flb[i - 1]) else flb[i - 1]
+        yon[i] = (-1 if c[i] < flb[i] else 1) if yon[i - 1] == 1 else (1 if c[i] > fub[i] else -1)
+    hat = np.where(yon == 1, flb, fub)
+    out = pd.DataFrame({"hat": hat, "yon": yon}, index=d.index)
+    out.iloc[:n] = np.nan
+    return out
+
+
+def config(dokun=False):
+    if dokun:
+        return {"displayModeBar": False, "scrollZoom": False}
+    return {"displayModeBar": False, "staticPlot": True}
+
+
+def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=False, sinyal=None):
+    secenek = set(VARSAYILAN if secenek is None else secenek)
     d = d.dropna(subset=["close"])
     t = d.iloc[-bars:]
     ix = t.index
-    satir = 3 if rsi else 2
-    oran = [0.62, 0.18, 0.20] if rsi else [0.78, 0.22]
+    alt = [k for k in ["Hacim", "RSI", "MACD"] if k in secenek]
+    satir = 1 + len(alt)
+    oran = [0.64] + [0.36 / len(alt)] * len(alt) if alt else [1]
     fig = make_subplots(rows=satir, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=oran)
     fig.add_trace(go.Candlestick(x=ix, open=t.open, high=t.high, low=t.low, close=t.close, name="Fiyat",
                                  increasing=dict(line=dict(color=YESIL, width=1), fillcolor=YESIL),
                                  decreasing=dict(line=dict(color=KIRMIZI, width=1), fillcolor=KIRMIZI), showlegend=False), row=1, col=1)
-    for ad, k, renk, w in [("EMA 20", "ema20", "#f59e0b", 1.6), ("EMA 50", "ema50", "#2563eb", 1.6), ("EMA 200", "ema200", "#7c3aed", 2.0)]:
-        if k in t:
-            fig.add_trace(go.Scatter(x=ix, y=t[k], name=ad, mode="lines", line=dict(color=renk, width=w), hovertemplate="%{y:.2f}"), row=1, col=1)
-    son = float(t.close.iloc[-1])
     lo, hi = float(t.low.min()), float(t.high.max())
-    if seviye:
-        if sup:
-            s_ = max([p for p, _ in sup if p < son], default=None)
-            if s_ is not None:
-                fig.add_hline(y=s_, line=dict(color=YESIL, dash="dash", width=1.2), annotation_text=f"Destek {s_:.2f}", annotation_position="bottom left", annotation_font=dict(color=YESIL, size=11), row=1, col=1)
-                lo = min(lo, s_)
-        if res:
-            r_ = min([p for p, _ in res if p > son], default=None)
-            if r_ is not None:
-                fig.add_hline(y=r_, line=dict(color=KIRMIZI, dash="dash", width=1.2), annotation_text=f"Direnç {r_:.2f}", annotation_position="top left", annotation_font=dict(color=KIRMIZI, size=11), row=1, col=1)
-                hi = max(hi, r_)
+    son = float(t.close.iloc[-1])
+
+    if "Trend başlangıcı" in secenek and len(d) > 30:
+        stt = supertrend(d).reindex(ix)
+        yu = stt.hat.where(stt.yon == 1); yd = stt.hat.where(stt.yon == -1)
+        fig.add_trace(go.Scatter(x=ix, y=yu, mode="lines", line=dict(color=YESIL, width=2.2), name="Yükseliş trendi", connectgaps=False, hovertemplate="%{y:.2f}"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=ix, y=yd, mode="lines", line=dict(color=KIRMIZI, width=2.2), name="Düşüş trendi", connectgaps=False, hovertemplate="%{y:.2f}"), row=1, col=1)
+        yy = stt.yon.to_numpy()
+        gec = [i for i in range(1, len(yy)) if yy[i] != yy[i - 1] and not np.isnan(yy[i]) and not np.isnan(yy[i - 1])]
+        for sira, i in enumerate(gec):
+            yukari = yy[i] == 1; son_mu = sira == len(gec) - 1
+            fig.add_trace(go.Scatter(x=[ix[i]], y=[t.low.iloc[i] * 0.97 if yukari else t.high.iloc[i] * 1.03], mode="markers+text" if son_mu else "markers",
+                                     text=["Yükseliş trendi başladı" if yukari else "Düşüş trendi başladı"] if son_mu else None, textposition="bottom center" if yukari else "top center",
+                                     textfont=dict(size=11, color=YESIL if yukari else KIRMIZI), name="Trend başlangıcı", showlegend=False,
+                                     marker=dict(symbol="triangle-up" if yukari else "triangle-down", size=16, color=YESIL if yukari else KIRMIZI, line=dict(color="white", width=1.5)),
+                                     hovertemplate=("Yükseliş" if yukari else "Düşüş") + " trendi başladı: %{x|%d.%m.%Y}<extra></extra>"), row=1, col=1)
+            lo, hi = min(lo, float(t.low.iloc[i]) * 0.97), max(hi, float(t.high.iloc[i]) * 1.03)
+        if gec or len(yy):
+            yon_s = yy[~np.isnan(yy)][-1] if (~np.isnan(yy)).any() else np.nan
+            if not np.isnan(yon_s):
+                bas = gec[-1] if gec else int(np.argmax(~np.isnan(yy)))
+                gun = len(yy) - 1 - bas; getiri = (son / float(t.close.iloc[bas]) - 1) * 100
+                birim = "hafta" if haftalik else "gün"
+                metin = (f"<b>{'Yükseliş' if yon_s == 1 else 'Düşüş'} trendi</b> · {gun} {birim} önce başladı ({ix[bas].strftime('%d.%m.%Y')}) · sinyalden bugüne %{getiri:+.1f}"
+                         if gec else f"<b>{'Yükseliş' if yon_s == 1 else 'Düşüş'} trendi</b> sürüyor (bu dönemde yeni dönüş yok)")
+                fig.add_annotation(xref="paper", yref="paper", x=0, y=1.0, yanchor="bottom", xanchor="left", text=metin, showarrow=False, font=dict(size=12, color=YESIL if yon_s == 1 else KIRMIZI))
+
+    if "Bollinger" in secenek and "bb_up" in t:
+        fig.add_trace(go.Scatter(x=ix, y=t.bb_lo, mode="lines", line=dict(color="#0ea5e9", width=1.6), name="Bollinger alt", hovertemplate="%{y:.2f}"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=ix, y=t.bb_up, mode="lines", line=dict(color="#0ea5e9", width=1.6), fill="tonexty", fillcolor="rgba(14,165,233,0.14)",
+                                 name="Bollinger üst", hovertemplate="%{y:.2f}"), row=1, col=1)
+        if "bb_mid" in t:
+            fig.add_trace(go.Scatter(x=ix, y=t.bb_mid, mode="lines", line=dict(color="#0369a1", width=1.2, dash="dash"), name="Bollinger orta (SMA 20)", hovertemplate="%{y:.2f}"), row=1, col=1)
+        lo, hi = min(lo, float(t.bb_lo.min())), max(hi, float(t.bb_up.max()))
+    for ad, k, renk, w in [("EMA 20", "ema20", "#f59e0b", 1.6), ("EMA 50", "ema50", "#2563eb", 1.6), ("EMA 200", "ema200", "#7c3aed", 2.0)]:
+        if ad in secenek and k in t:
+            fig.add_trace(go.Scatter(x=ix, y=t[k], name=ad, mode="lines", line=dict(color=renk, width=w), hovertemplate="%{y:.2f}"), row=1, col=1)
+
+    if "Fibonacci" in secenek:
+        ih, il = int(np.argmax(t.high.values)), int(np.argmin(t.low.values))
+        ph, pl = float(t.high.iloc[ih]), float(t.low.iloc[il])
+        yuk = il < ih
+        x0 = ix[min(ih, il)]
+        if ph > pl:
+            def fp(r):
+                return ph - r * (ph - pl) if yuk else pl + r * (ph - pl)
+            fig.add_shape(type="rect", x0=x0, x1=ix[-1], y0=fp(0.382), y1=fp(0.618), fillcolor="rgba(250,204,21,0.14)", line_width=0, layer="below", row=1, col=1)
+            fig.add_trace(go.Scatter(x=[ix[il], ix[ih]], y=[pl, ph], mode="lines", line=dict(color="#a16207", width=1.2, dash="dot"), name="Fibonacci dalgası", showlegend=False, hoverinfo="skip"), row=1, col=1)
+            for r in FIB:
+                y = fp(r); onem = r in (0.382, 0.5, 0.618)
+                fig.add_shape(type="line", x0=x0, x1=ix[-1], y0=y, y1=y, line=dict(color="#ca8a04" if onem else "#9ca3af", width=1.4 if onem else 1, dash="solid" if onem else "dot"), row=1, col=1)
+                fig.add_annotation(x=ix[-1], y=y, text=f"{r:g} · {y:.2f}", showarrow=False, xanchor="left", xshift=4, font=dict(size=10, color="#a16207" if onem else "#6b7280"), row=1, col=1)
+            lo, hi = min(lo, pl), max(hi, ph)
+
+    if "Destek/Direnç" in secenek:
+        for p_, _ in sorted([x for x in (sup or []) if x[0] < son], key=lambda x: -x[0])[:2]:
+            fig.add_hline(y=p_, line=dict(color=YESIL, dash="dash", width=1.2), annotation_text=f"Destek {p_:.2f}", annotation_position="bottom left", annotation_font=dict(color=YESIL, size=11), row=1, col=1)
+            lo = min(lo, p_)
+        for p_, _ in sorted([x for x in (res or []) if x[0] > son], key=lambda x: x[0])[:2]:
+            fig.add_hline(y=p_, line=dict(color=KIRMIZI, dash="dash", width=1.2), annotation_text=f"Direnç {p_:.2f}", annotation_position="top left", annotation_font=dict(color=KIRMIZI, size=11), row=1, col=1)
+            hi = max(hi, p_)
         if stop and np.isfinite(stop) and stop < son:
             fig.add_hline(y=stop, line=dict(color="#6b7280", dash="dot", width=1.2), annotation_text=f"Zarar-kes {stop:.2f}", annotation_position="bottom right", annotation_font=dict(color="#6b7280", size=11), row=1, col=1)
             lo = min(lo, stop)
-    fig.add_hline(y=son, line=dict(color="#111827", dash="dot", width=1), annotation_text=f"{son:.2f}", annotation_position="top right", annotation_font=dict(size=12), row=1, col=1)
+
+    if "Al-Sat işaretleri" in secenek and sinyal is not None:
+        by, sl = sinyal[0].reindex(ix).fillna(False).astype(bool), sinyal[1].reindex(ix).fillna(False).astype(bool)
+        fig.add_trace(go.Scatter(x=ix[by.values], y=t.low[by.values] * 0.985, mode="markers", name="AL", marker=dict(symbol="triangle-up", size=11, color=YESIL, line=dict(color="white", width=1))), row=1, col=1)
+        fig.add_trace(go.Scatter(x=ix[sl.values], y=t.high[sl.values] * 1.015, mode="markers", name="SAT", marker=dict(symbol="triangle-down", size=11, color=KIRMIZI, line=dict(color="white", width=1))), row=1, col=1)
+
+    fig.add_hline(y=son, line=dict(color="#6b7280", dash="dot", width=1), annotation_text=f"{son:.2f}", annotation_position="top right", annotation_font=dict(size=12), row=1, col=1)
     pad = (hi - lo) * 0.06
     fig.update_yaxes(range=[lo - pad, hi + pad], row=1, col=1)
-    renk = np.where(t.close >= t.open, YESIL, KIRMIZI)
-    fig.add_trace(go.Bar(x=ix, y=t.volume, marker_color=renk, name="Hacim", showlegend=False, opacity=0.75, hovertemplate="%{y:,.0f}"), row=2, col=1)
-    if "volma" in t:
-        fig.add_trace(go.Scatter(x=ix, y=t.volma, name="Hacim ort.", line=dict(color="#6b7280", width=1.2), showlegend=False), row=2, col=1)
-    if rsi and "rsi" in t:
-        fig.add_trace(go.Scatter(x=ix, y=t.rsi, name="RSI", line=dict(color="#9333ea", width=1.6), showlegend=False), row=3, col=1)
-        fig.add_hrect(y0=70, y1=100, fillcolor="rgba(220,38,38,0.08)", line_width=0, row=3, col=1)
-        fig.add_hrect(y0=0, y1=30, fillcolor="rgba(22,163,74,0.08)", line_width=0, row=3, col=1)
-        fig.update_yaxes(range=[0, 100], tickvals=[30, 50, 70], row=3, col=1)
-    fig.update_layout(height=620 if rsi else 540, xaxis_rangeslider_visible=False, margin=dict(l=0, r=10, t=30, b=0), hovermode="x unified",
-                      legend=dict(orientation="h", y=1.04, x=0), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", dragmode="pan",
-                      title=dict(text=f"{sym} · {'Haftalık' if haftalik else 'Günlük'} · son {son:.2f} ₺", font=dict(size=15), x=0))
+
+    for i, k in enumerate(alt, start=2):
+        if k == "Hacim":
+            renk = np.where(t.close >= t.open, YESIL, KIRMIZI)
+            fig.add_trace(go.Bar(x=ix, y=t.volume, marker_color=renk, name="Hacim", showlegend=False, opacity=0.75, hovertemplate="%{y:,.0f}"), row=i, col=1)
+            if "volma" in t:
+                fig.add_trace(go.Scatter(x=ix, y=t.volma, name="Hacim ort.", line=dict(color="#6b7280", width=1.2), showlegend=False), row=i, col=1)
+        if k == "RSI" and "rsi" in t:
+            fig.add_trace(go.Scatter(x=ix, y=t.rsi, name="RSI", line=dict(color="#9333ea", width=1.6), showlegend=False), row=i, col=1)
+            fig.add_hrect(y0=70, y1=100, fillcolor="rgba(220,38,38,0.08)", line_width=0, row=i, col=1)
+            fig.add_hrect(y0=0, y1=30, fillcolor="rgba(22,163,74,0.08)", line_width=0, row=i, col=1)
+            fig.update_yaxes(range=[0, 100], tickvals=[30, 50, 70], row=i, col=1)
+        if k == "MACD" and "macd" in t:
+            fig.add_trace(go.Bar(x=ix, y=t.mhist, marker_color=np.where(t.mhist >= 0, YESIL, KIRMIZI), name="MACD hist.", showlegend=False, opacity=0.7), row=i, col=1)
+            fig.add_trace(go.Scatter(x=ix, y=t.macd, name="MACD", line=dict(color="#2563eb", width=1.4), showlegend=False), row=i, col=1)
+            fig.add_trace(go.Scatter(x=ix, y=t.msig, name="Sinyal", line=dict(color="#f59e0b", width=1.4), showlegend=False), row=i, col=1)
+
+    fig.update_layout(height=470 + 130 * len(alt), xaxis_rangeslider_visible=False, margin=dict(l=0, r=60 if "Fibonacci" in secenek else 10, t=60, b=0), hovermode="x unified",
+                      legend=dict(orientation="h", y=1.09, x=0), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", dragmode="pan",
+                      title=dict(text=f"{sym} · {'Haftalık' if haftalik else 'Günlük'} · son {son:.2f} ₺", font=dict(size=15), x=0, y=0.99))
     fig.update_xaxes(showgrid=False, showspikes=True, spikethickness=1)
     fig.update_yaxes(gridcolor="rgba(128,128,128,0.18)", zeroline=False)
     fig.update_xaxes(range=[ix[0], ix[-1]])
@@ -57,21 +145,34 @@ def ciz(d, sym, bars=130, sup=None, res=None, stop=None, rsi=False, haftalik=Fal
     return fig
 
 
-def temiz(sym, bars=130, freq="D", rsi=False, seviye=True):
+def ciz_hisse(full, sym, bars, secenek):
+    import engine as E
+    sup, res = E.sr(full)
+    stop = None
+    try:
+        x = full.iloc[-1]
+        stop = float(x.close - 2 * x.atr)
+    except Exception:
+        pass
+    sinyal = None
+    try:
+        sinyal = E.signals(full)
+    except Exception:
+        pass
+    return ciz(full, sym, bars, secenek, sup, res, stop, False, sinyal)
+
+
+def temiz(sym, bars=130, freq="D", secenek=None):
     import engine as E
     import radar as RD
     df = E.prices(sym)
     if freq == "W":
         d = RD.haftalik(df); bars = min(bars, 104)
-    else:
-        d = E.indicators(df)
-    sup = res = None; stop = None
-    try:
-        a = RD.analyze(d, (4, 13) if freq == "W" else (5, 21))
-        sup, res = a.get("sup"), a.get("res")
-        x = d.iloc[-1]
-        if "atr" in d and np.isfinite(x.atr):
-            stop = float(x.close - 2 * x.atr)
-    except Exception:
-        pass
-    return ciz(d, sym, bars, sup, res, stop, rsi, freq == "W", seviye)
+        sup = res = None; stop = None
+        try:
+            a = RD.analyze(d, (4, 13)); sup, res = a.get("sup"), a.get("res")
+            stop = float(d.close.iloc[-1] - 2 * d.atr.iloc[-1])
+        except Exception:
+            pass
+        return ciz(d, sym, bars, secenek, sup, res, stop, True, None)
+    return ciz_hisse(E.indicators(df), sym, bars, secenek)

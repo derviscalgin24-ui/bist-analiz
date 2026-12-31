@@ -147,37 +147,17 @@ with tabs[1]:
         with st.spinner("Veri alınıyor..."):
             E.update_fund([s], force=True); K.update_quality([s])
         st.cache_data.clear(); st.rerun()
-    o1, o2 = st.columns(2)
+    import grafik as GR
+    o1, o2 = st.columns([1, 2])
     per = o1.selectbox("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl"], index=1)
-    ind = o2.multiselect("Göstergeler", ["EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Al-Sat işaretleri", "RSI", "MACD", "Hacim"],
-                         default=["EMA 20", "EMA 50", "Destek/Direnç", "Al-Sat işaretleri", "RSI"])
-    full = E.indicators(E.prices(s)); n = {"3 ay": 63, "6 ay": 126, "1 yıl": 250, "2 yıl": 500}[per]; d = full.tail(n)
-    sub = [k for k in ["RSI", "MACD", "Hacim"] if k in ind]; rows = 1 + len(sub)
-    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.55] + [0.45 / len(sub)] * len(sub) if sub else [1])
-    fig.add_trace(go.Candlestick(x=d.index, open=d.open, high=d.high, low=d.low, close=d.close, name="Fiyat"), row=1, col=1)
-    for nm, k, col in [("EMA 20", "ema20", "#ffb300"), ("EMA 50", "ema50", "#42a5f5"), ("EMA 200", "ema200", "#ef5350")]:
-        if nm in ind: fig.add_scatter(x=d.index, y=d[k], name=nm, mode="lines", line=dict(color=col, width=1.5), row=1, col=1)
-    if "Bollinger" in ind:
-        for k in ["bb_up", "bb_lo"]: fig.add_scatter(x=d.index, y=d[k], name=k, mode="lines", line=dict(color="#9e9e9e", width=1, dash="dot"), showlegend=False, row=1, col=1)
-    if "Destek/Direnç" in ind:
-        sup, res = E.sr(full)
-        for p, t in sup: fig.add_hline(y=p, line=dict(color="#4caf50", dash="dash", width=1), annotation_text=f"D {p:.2f}", annotation_position="left", row=1, col=1)
-        for p, t in res: fig.add_hline(y=p, line=dict(color="#ef5350", dash="dash", width=1), annotation_text=f"R {p:.2f}", annotation_position="left", row=1, col=1)
-    if "Al-Sat işaretleri" in ind:
-        by, sl = E.signals(full); by, sl = by.loc[d.index], sl.loc[d.index]
-        fig.add_scatter(x=d.index[by], y=d.low[by] * 0.985, mode="markers", name="AL", marker=dict(symbol="triangle-up", size=11, color="#00e676"), row=1, col=1)
-        fig.add_scatter(x=d.index[sl], y=d.high[sl] * 1.015, mode="markers", name="SAT", marker=dict(symbol="triangle-down", size=11, color="#ff1744"), row=1, col=1)
-    for i, k in enumerate(sub, start=2):
-        if k == "RSI":
-            fig.add_scatter(x=d.index, y=d.rsi, name="RSI", line=dict(color="#ab47bc"), row=i, col=1)
-            fig.add_hline(y=70, line=dict(color="#ef5350", dash="dot", width=1), row=i, col=1); fig.add_hline(y=30, line=dict(color="#4caf50", dash="dot", width=1), row=i, col=1)
-        if k == "MACD":
-            fig.add_bar(x=d.index, y=d.mhist, name="Hist", marker_color=np.where(d.mhist >= 0, "#26a69a", "#ef5350"), row=i, col=1)
-            fig.add_scatter(x=d.index, y=d.macd, name="MACD", line=dict(color="#42a5f5"), row=i, col=1); fig.add_scatter(x=d.index, y=d.msig, name="Sinyal", line=dict(color="#ffb300"), row=i, col=1)
-        if k == "Hacim": fig.add_bar(x=d.index, y=d.volume, name="Hacim", marker_color="#78909c", row=i, col=1)
-    fig.update_layout(height=420 + 170 * len(sub), xaxis_rangeslider_visible=False, margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h"), dragmode=False if not touch else "pan")
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-    st.plotly_chart(fig, use_container_width=True, config=CFG)
+    ind = o2.multiselect("Göstergeler", GR.SECENEKLER, default=GR.VARSAYILAN)
+    full = E.indicators(E.prices(s)); n = {"3 ay": 63, "6 ay": 126, "1 yıl": 250, "2 yıl": 500}[per]
+    try:
+        st.plotly_chart(GR.ciz_hisse(full, s, n, ind), use_container_width=True, config=GR.config(touch))
+        st.caption("Bollinger: mavi bant 20 günlük ortalamanın ±2 standart sapmasıdır; fiyat üst banda yakınsa aşırı alım, alt banda yakınsa aşırı satım göstergesi olabilir. "
+                   "Fibonacci: seçili dönemin en düşük ve en yüksek noktasına göre otomatik çizilir; sarı alan 0,382-0,618 düzeltme bölgesidir.")
+    except Exception as ex:
+        st.caption(f"Grafik çizilemedi: {ex}")
     st.markdown("#### Gösterge oylaması")
     st.dataframe(pd.DataFrame(E.votes(full), columns=["Gösterge", "Eğilim"]), hide_index=True, use_container_width=True)
     st.markdown("#### Detaylı analiz yorumu")
