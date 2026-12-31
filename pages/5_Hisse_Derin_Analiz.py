@@ -263,9 +263,18 @@ with tabs[2]:
 # ---------------- TEKNİK ----------------
 with tabs[3]:
     try:
-        fr = st.radio("Grafik", ["Günlük", "Haftalık"], horizontal=True, key="derin_fr")
-        fig_, a_ = RD.chart(sec, freq="W" if fr == "Haftalık" else "D")
-        st.plotly_chart(fig_, use_container_width=True, config={"displayModeBar": False, "staticPlot": True})
+        import grafik as GR
+        g1, g2, g3 = st.columns([2, 1, 1])
+        per = g1.radio("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl (haftalık)"], index=1, horizontal=True, key="derin_per")
+        gs = g2.checkbox("Destek/direnç", value=True, key="derin_seviye")
+        gr_ = g3.checkbox("RSI göster", value=False, key="derin_rsi")
+        bars_, fr_ = {"3 ay": (63, "D"), "6 ay": (130, "D"), "1 yıl": (250, "D"), "2 yıl (haftalık)": (104, "W")}[per]
+        fig_ = GR.temiz(sec, bars_, fr_, gr_, gs)
+        st.plotly_chart(fig_, use_container_width=True, config={"displayModeBar": False, "scrollZoom": False})
+        st.caption("Yeşil mum yükseliş, kırmızı mum düşüş. Turuncu, mavi ve mor çizgiler 20, 50 ve 200 günlük ortalamalardır. Alt panelde hacim görünür.")
+        with st.expander("Detaylı grafik (formasyon, tepe-dip ve sinyal işaretleriyle)"):
+            fig2_, a_ = RD.chart(sec, freq="W" if fr_ == "W" else "D")
+            st.plotly_chart(fig2_, use_container_width=True, config={"displayModeBar": False, "staticPlot": True})
     except Exception as ex:
         st.caption(f"Grafik çizilemedi: {ex}")
     t1, t2, t3, t4 = st.columns(4)
