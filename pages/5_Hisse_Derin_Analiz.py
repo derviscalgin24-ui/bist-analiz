@@ -266,7 +266,7 @@ with tabs[3]:
         import grafik as GR
         g1, g2 = st.columns([1, 2])
         per = g1.radio("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl (haftalık)"], index=1, key="derin_per")
-        ind = g2.multiselect("Göstergeler", GR.SECENEKLER, default=["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Hacim"], key="derin_ind")
+        ind = g2.multiselect("Göstergeler", GR.SECENEKLER, default=["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Hacim"], key="derin_ind")
         dok = st.checkbox("Grafiği dokunarak incele (kapalıyken sayfa kaydırması rahat olur)", value=False, key="derin_dok")
         bars_, fr_ = {"3 ay": (63, "D"), "6 ay": (130, "D"), "1 yıl": (250, "D"), "2 yıl (haftalık)": (104, "W")}[per]
         st.plotly_chart(GR.temiz(sec, bars_, fr_, ind), use_container_width=True, config=GR.config(dok))
