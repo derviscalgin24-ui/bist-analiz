@@ -37,6 +37,65 @@ def evren():
     return SG.motor(S)
 
 
+def hazirla(S, enf):
+    S = S.copy()
+    num = lambda c: pd.to_numeric(S[c], errors="coerce") if c in S else pd.Series(np.nan, index=S.index)
+    fk = num("FK").where(num("FK") > 0); pdd = num("PDDD").where(num("PDDD") > 0)
+    banka = S.Sektor.astype(str).str.contains("Banka", case=False, na=False)
+    bd = SG.blend([(100 - SG.lin(pdd, 0.7, 2.5), 1.2), (100 - SG.lin(fk, 3, 10), 1.0), (SG.lin(num("ROEraw") * 100, 10, 35), 1.0)])
+    S["DegerMutlak"] = S.DegerPuan.where(~banka, bd)
+    S["DegerMutlak"] = S["DegerMutlak"].where(~banka | bd.notna(), S.DegerPuan)
+    ham = SG.blend([(100 - SG.lin(fk, 3, 30), 1.0), (100 - SG.lin(pdd, 0.5, 6), 1.0)])
+    S["_h"] = ham
+    gs = S.groupby("Sektor")["_h"]
+    yuz = gs.rank(pct=True) * 100
+    uygun = gs.transform("count") >= 5
+    S["DegerPuan"] = np.where(uygun & yuz.notna() & S.DegerMutlak.notna(), 0.6 * S.DegerMutlak + 0.4 * yuz, S.DegerMutlak)
+    S["DegerPuan"] = pd.to_numeric(S["DegerPuan"], errors="coerce").round(1)
+    g = num("Buyume"); kg = num("KarBuyume")
+    rg = ((1 + g) / (1 + enf) - 1) * 100; rk = ((1 + kg) / (1 + enf) - 1) * 100
+    S["BuyumePuan"] = SG.blend([(SG.lin(rg, -10, 40), 1.0), (SG.lin(rk, -20, 60), 0.8)]).round(1)
+    mot = ["TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan"]
+    M = S[mot].apply(pd.to_numeric, errors="coerce")
+    S["Celiski"] = (M.max(axis=1) - M.min(axis=1)).where(M.notna().sum(axis=1) >= 2)
+    S["SinyalHam"] = SG.blend([(S.TeknikPuan, 0.30), (S.DegerPuan, 0.25), (S.KalitePuan, 0.20), (S.BuyumePuan, 0.10), (S.RiskPuan, 0.15)])
+    S["SinyalPuan"] = (S.SinyalHam - 0.25 * (S.Celiski.fillna(0) - 40).clip(lower=0)).round(1)
+    S["DegerlemeEtiket"] = np.select([S.DegerPuan.isna(), S.DegerPuan >= 65, S.DegerPuan <= 35], ["Veri yok", "Ucuz", "Pahalı"], "Makul")
+    sp, tp, vg = S.SinyalPuan, S.TeknikPuan, S.VeriGuveni.fillna(0); kirmizi = S.Nakit.eq("Kırmızı")
+    cond = [sp.isna(),
+            (sp >= 75) & (tp >= 60) & (vg >= 40) & ~kirmizi & (S.DegerlemeEtiket != "Pahalı"),
+            (sp >= 62) & (tp >= 50) & (vg >= 35) & ~kirmizi,
+            (sp < 38) | (kirmizi & (tp < 45)),
+            (sp < 48) & (tp < 45)]
+    S["MotorSinyal"] = np.select(cond, ["Veri yok", "GÜÇLÜ AL", "AL", "SAT", "AZALT"], "TUT")
+    def why(r):
+        pos, neg = [], []
+        for n, k in [("Teknik", "TeknikPuan"), ("Değerleme", "DegerPuan"), ("Kalite", "KalitePuan"), ("Büyüme", "BuyumePuan"), ("Risk", "RiskPuan")]:
+            v = r[k]
+            if pd.notna(v): (pos if v >= 65 else neg if v <= 35 else []).append(f"{n} {v:.0f}")
+        if r.Nakit == "Kırmızı": neg.append("nakit riski kırmızı")
+        if pd.notna(r.RSI) and r.RSI > 75: neg.append(f"RSI {r.RSI:.0f} aşırı alım")
+        if pd.notna(r.Celiski) and r.Celiski > 60: neg.append(f"motorlar çelişiyor (fark {r.Celiski:.0f})")
+        return ("+ " + ", ".join(pos) if pos else "") + (" | − " + ", ".join(neg) if neg else "")
+    S["Gerekce"] = S.apply(why, axis=1)
+    return S
+
+
+def korelasyon(semboller):
+    try:
+        cl = {}
+        for s_ in semboller:
+            d_ = E.prices(s_)
+            cl[s_] = d_["close"].tail(90)
+        R = pd.DataFrame(cl).pct_change().dropna()
+        if R.shape[1] < 2 or len(R) < 20:
+            return np.nan
+        k = R.corr().values
+        return float(k[np.triu_indices_from(k, 1)].mean())
+    except Exception:
+        return np.nan
+
+
 def sec(S, a):
     S = S.copy()
     mot = ["TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan"]
@@ -53,6 +112,7 @@ def sec(S, a):
         "Trend": S.EMA200ustu.fillna(False) if a["trend"] else True,
         "Sinyal": S.MotorSinyal.isin(["GÜÇLÜ AL", "AL"]),
         "Motor uzlaşısı": S.UzlasiOlumlu >= a["uzlasi"],
+        "Motor çelişkisi": ~(S.Celiski > a["celiski"]),
         "Muhasebe riski": ~S.BeneishDurum.astype(str).str.contains("Risk|Şüphe|Manip", case=False, na=False),
     }, index=S.index)
     S["Elendi"] = kapi.apply(lambda r: ", ".join(r.index[~r.values.astype(bool)]), axis=1)
@@ -93,6 +153,8 @@ with st.sidebar:
         fiyat=st.number_input("En az fiyat (TL)", 0.0, 1000.0, 5.0, 1.0),
         veri=st.slider("En az veri kalitesi (%)", 0, 100, 50),
         rsi=st.slider("RSI üst sınırı", 60, 90, 75),
+        celiski=st.slider("En çok motor çelişkisi (puan farkı)", 40, 100, 85),
+        enf=st.slider("Enflasyon varsayımı (%)", 0, 80, 30) / 100,
         trend=st.checkbox("Fiyat EMA 200 üstünde olsun", True),
     )
     if st.button("Yenile"):
@@ -103,6 +165,7 @@ if S is None or S.empty:
     st.warning("Veri yok. Önce veri güncellemesi çalışmalı.")
     st.stop()
 
+S = hazirla(S, a["enf"])
 P, T = sec(S, a)
 tarih = str(S.Tarih.max()) if "Tarih" in S else "-"
 c1, c2, c3, c4 = st.columns(4)
@@ -130,6 +193,13 @@ else:
     m2.metric("Ağırlıklı 3 ay (geçmiş)", f"%{ort('G3A'):.1f}")
     m3.metric("Ağırlıklı ATR %", f"{ort('ATRyuzde'):.1f}")
     m4.metric("Ortalama bileşik puan", f"{ort('SinyalPuan'):.0f}")
+    kor = korelasyon(list(P.Sembol))
+    n1, n2, n3 = st.columns(3)
+    n1.metric("Ortalama ikili korelasyon (90 gün)", "-" if pd.isna(kor) else f"{kor:.2f}")
+    n2.metric("En büyük sektör payı", f"%{P.groupby('Sektor')['Agirlik'].sum().max():.0f}")
+    n3.metric("Ortalama motor çelişkisi", f"{ort('Celiski'):.0f}")
+    if len(P) * a["tavan"] < 1:
+        st.info("Sepette az hisse olduğu için tek hisse tavanı uygulanamıyor; ağırlıklar eşitlendi. Eşikleri gevşetirsen sepet genişler.")
     st.caption("Geçmiş getiriler bilgi amaçlıdır; sepetin geleceği hakkında vaat içermez. Enflasyon (~%30) nominal getirileri şişirir.")
 
     st.subheader("🔬 Neden bu hisseler?")
@@ -144,15 +214,19 @@ else:
     if not gk:
         st.caption("Yapay zeka yorumu için Streamlit Secrets bölümüne GEMINI_API_KEY ekli olmalı. Motorlar anahtarsız da çalışır.")
     elif st.button("Sepeti yapay zekaya denetlet"):
-        paket = "Model sepet (BIST):\n" + P[["Sembol", "Sektor", "Agirlik", "SinyalPuan", "TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan",
-                                           "RiskPuan", "RSI", "ATRyuzde", "G1A", "G3A", "Gerekce"]].round(1).to_csv(index=False)
+        P2 = P.copy(); P2["Stop2ATR"] = P2.Fiyat * (1 - 2 * P2.ATRyuzde / 100)
+        kol_ = ["Sembol", "Sektor", "Agirlik", "SinyalPuan", "TeknikPuan", "DegerPuan", "KalitePuan", "BuyumePuan", "RiskPuan", "Celiski",
+                "FK", "PDDD", "ROEraw", "PiyasaDeg", "IslemHacmi", "RSI", "ATRyuzde", "Stop2ATR", "G1A", "G3A", "Gerekce"]
+        paket = (f"Model sepet (BIST). Ortalama ikili korelasyon (90 gün): {kor:.2f}. Enflasyon varsayımı %{a['enf']*100:.0f}. "
+                 "Değerleme bankalarda PD/DD, F/K ve ROE ile, diğerlerinde sektör içi sıralamayla hesaplandı; büyüme reel (enflasyondan arındırılmış). "
+                 "PiyasaDeg TL, IslemHacmi milyon TL, Stop2ATR risk referansıdır.\n" + P2[[k_ for k_ in kol_ if k_ in P2]].round(2).to_csv(index=False))
         sis = ("Sen sepet risk denetçisisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe yaz. Sektör yoğunlaşması, oynaklık, "
                "motorlar arası çelişki, şişmiş enflasyonlu getiriler ve verinin sınırlarını madde madde değerlendir. Al/sat çağrısı, "
                "kesin fiyat hedefi veya yatırım tavsiyesi verme. En fazla 300 kelime.")
         import requests
         hdr = {"x-goog-api-key": gk, "Content-Type": "application/json"}
         adaylar = [st.secrets.get("GEMINI_MODEL")] if st.secrets.get("GEMINI_MODEL") else []
-        adaylar += ["gemini-2.5-flash", "gemini-2.0-flash"]
+        adaylar += ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
         govde = {"systemInstruction": {"parts": [{"text": sis}]}, "contents": [{"parts": [{"text": paket}]}],
                  "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4000}}
         yan = None; hatalar = []
@@ -193,14 +267,19 @@ else:
     except Exception as ex:
         st.caption(f"Geçmiş kaydı yapılamadı: {ex}")
 
+with st.expander("🥈 Tek süzgeçten elenen yedek adaylar"):
+    yd = T[(T.Elendi != "") & ~T.Elendi.str.contains(",")][["Sembol", "Sektor", "SinyalPuan", "Elendi"]].sort_values("SinyalPuan", ascending=False).head(30)
+    yd.columns = ["Sembol", "Sektör", "Bileşik puan", "Elendiği süzgeç"]
+    st.dataframe(yd, use_container_width=True, hide_index=True)
+
 with st.expander("🚪 Süzgeçleri geçemeyenler ve nedenleri"):
     el = T[T.Elendi != ""][["Sembol", "Sektor", "SinyalPuan", "Elendi"]].sort_values("SinyalPuan", ascending=False).head(150)
     st.dataframe(el, use_container_width=True, hide_index=True)
 
 with st.expander("⚙️ Sistem nasıl çalışıyor?"):
     st.markdown("""
-1. **Beş motor** her hisseyi ayrı puanlar: Teknik, Değerleme, Kalite, Büyüme, Risk. Bileşik puan bunların ağırlıklı ortalamasıdır.
-2. **Dokuz süzgeç** sırayla uygulanır: likidite, fiyat, veri kalitesi, nakit riski, aşırı ısınma, trend, motor sinyali, motor uzlaşısı, muhasebe riski.
+1. **Beş motor** her hisseyi ayrı puanlar: Teknik, Değerleme, Kalite, Büyüme, Risk. Bankalar PD/DD, F/K ve ROE ile; diğerleri sektör içi sıralamayla değerlenir. Büyüme reel (enflasyondan arındırılmış) hesaplanır. Motorlar arası fark büyükse bileşik puan düşer.
+2. **On süzgeç** sırayla uygulanır: likidite, fiyat, veri kalitesi, nakit riski, aşırı ısınma, trend, motor sinyali, motor uzlaşısı, muhasebe riski.
 3. Geçenler bileşik puana göre sıralanır; **sektör sınırı** ile tek sektörde yığılma engellenir.
 4. Ağırlıklar bileşik puan ÷ oynaklık (ATR) ile verilir, tek hisse tavanı uygulanır.
 5. Veri her güncellendiğinde sepet kendiliğinden yeniden hesaplanır. Yapay zeka sadece denetçi olarak yorum yapar, seçimi motorlar yapar.
