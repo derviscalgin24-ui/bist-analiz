@@ -154,15 +154,26 @@ else:
         adaylar = [st.secrets.get("GEMINI_MODEL")] if st.secrets.get("GEMINI_MODEL") else []
         adaylar += ["gemini-2.5-flash", "gemini-2.0-flash"]
         govde = {"systemInstruction": {"parts": [{"text": sis}]}, "contents": [{"parts": [{"text": paket}]}],
-                 "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900}}
-        yan = None
+                 "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4000}}
+        yan = None; hatalar = []
         for m in adaylar:
             try:
-                rr = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", headers=hdr, json=govde, timeout=60).json()
-                yan = rr["candidates"][0]["content"]["parts"][0]["text"]; st.caption(f"Model: {m}"); break
-            except Exception:
-                continue
-        st.markdown(yan or "Yapay zeka yanıt vermedi. Anahtarı ve modeli kontrol et.")
+                rr = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", headers=hdr, json=govde, timeout=90).json()
+                pr = rr["candidates"][0]["content"]["parts"]
+                yan = "".join(p.get("text", "") for p in pr)
+                if yan.strip():
+                    st.caption(f"Model: {m}"); break
+                hatalar.append(f"{m}: boş yanıt")
+            except Exception as ex:
+                hata = rr.get("error", {}).get("message", "") if isinstance(rr, dict) else ""
+                hatalar.append(f"{m}: {hata or ex}")
+                yan = None
+        if yan and yan.strip():
+            st.markdown(yan)
+        else:
+            st.error("Yapay zeka yanıt vermedi.")
+            for h_ in hatalar:
+                st.code(h_)
 
     st.subheader("🗓️ Sepet geçmişi")
     try:
