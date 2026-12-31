@@ -119,76 +119,156 @@ dr = num(info.get("dividendRate")); tv = dr / fiyat * 100 if not np.isnan(dr) an
 flt = num(info.get("floatShares"))
 
 st.subheader(f"{sec} · {r.get('Ad', sec)}")
-st.caption(f"{r.Sektor} · fiyat {fiyat:.2f} ₺ · veri tarihi {r.Tarih} · bilanço kaynağı: {B_['kaynak']} · son bilanço dönemi: {donem}")
-
-st.markdown("### 📋 Finansal bilgiler")
-a = st.columns(4)
-a[0].metric("Piyasa değeri", tl(pd_tl))
-a[1].metric("Piyasa değeri (USD)", "-" if np.isnan(usd) or np.isnan(pd_tl) else f"{pd_tl / usd / 1e9:,.2f} Mr $", None if np.isnan(usd) else f"USD/TRY {usd:.2f}", delta_color="off")
-a[2].metric("Ödenmiş sermaye", tl(sermaye))
-a[3].metric("Özkaynak", tl(oz))
-b = st.columns(4)
-b[0].metric("Net kâr (son 12 ay)", tl(net12 if not np.isnan(net12) else eps * pay))
-b[1].metric("Son dönem net kâr", tl(ni0), f"dönem: {donem}", delta_color="off")
-b[2].metric("FD/FAVÖK", f2(fdf, 1))
-b[3].metric("F/K", f2(fk, 1))
-c = st.columns(4)
-c[0].metric("Hisse başı kâr (EPS)", f2(eps) + " ₺")
-c[1].metric("PD/DD", f2(pddd))
-c[2].metric("Defter değeri (hisse başı)", f2(bvps) + " ₺")
-c[3].metric("Temettü verimi", f2(tv, 1, "%") if not np.isnan(tv) else "-")
-d = st.columns(3)
-d[0].metric("Toplam pay (lot) sayısı", "-" if np.isnan(pay) else f"{pay/1e6:,.1f} Mn")
-d[1].metric("Dolaşımdaki pay (lot)", "-" if np.isnan(flt) else f"{flt/1e6:,.1f} Mn", None if np.isnan(flt) or np.isnan(pay) or pay <= 0 else f"halka açıklık %{flt / pay * 100:.0f}", delta_color="off")
-d[2].metric("Dolaşımdaki pay değeri", "-" if np.isnan(flt) else tl(flt * fiyat))
-st.caption("Dolaşımdaki pay ve temettü bilgisi veri sağlayıcıdan gelir; her hissede bulunmaz. Halka açıklık ve ortaklık yapısı için KAP ve MKK'ya bak.")
-st.markdown("### 🔎 Kâr ve likidite okuması")
+st.caption(f"{r.Sektor} · fiyat {fiyat:.2f} ₺ · bilanço kaynağı: {B_['kaynak']} · son bilanço dönemi: {donem}")
 if bs is None or fin is None:
-    st.info("Bu hisse için bilanço kalemleri alınamadı.")
+    st.warning("Bu hisse için bilanço kalemleri alınamadı. Aşağıda yalnızca piyasa verileri gösterilir.")
+
+POS, MID, NEG, YOK = "🟢 İyi", "🟡 Orta", "🔴 Zayıf", "⚪ Veri yok"
+
+
+def dur(v, iyi, orta, yuksek=True):
+    v = num(v)
+    if np.isnan(v):
+        return YOK
+    if yuksek:
+        return POS if v >= iyi else MID if v >= orta else NEG
+    return POS if v <= iyi else MID if v <= orta else NEG
+
+
+cl_ok = not np.isnan(cl) and cl > 0
+cari = ca / cl if cl_ok else np.nan
+asit = (ca - (0 if np.isnan(stok) else stok)) / cl if cl_ok else np.nan
+nkt = nakit / cl if cl_ok else np.nan
+nis = ca - cl
+cfo_ni = cfo / ni0 if not np.isnan(cfo) and not np.isnan(ni0) and ni0 > 0 else np.nan
+op_ni = ni0 / op0 if not np.isnan(ni0) and not np.isnan(op0) and op0 > 0 else np.nan
+nborc = debt - nakit if not np.isnan(debt) and not np.isnan(nakit) else np.nan
+nb_oz = nborc / oz if not np.isnan(nborc) and not np.isnan(oz) and oz > 0 else np.nan
+fmarj = op0 / rev0 * 100 if not np.isnan(op0) and not np.isnan(rev0) and rev0 > 0 else np.nan
+
+# ---- Genel hüküm ----
+pp = [x for x in [
+    float(np.clip((cari - 0.8) / 1.2, 0, 1) * 100) if not np.isnan(cari) else np.nan,
+    float(np.clip((asit - 0.6) / 0.9, 0, 1) * 100) if not np.isnan(asit) else np.nan,
+    float(np.clip((nkt - 0.05) / 0.45, 0, 1) * 100) if not np.isnan(nkt) else np.nan] if not np.isnan(x)]
+lik = float(np.mean(pp)) if pp else np.nan
+
+
+def hukum(puan, iyi=65, orta=40):
+    if np.isnan(puan):
+        return "⚪ VERİ YOK", "info"
+    return ("🟢 OLUMLU", "success") if puan >= iyi else ("🟡 KARIŞIK", "warning") if puan >= orta else ("🔴 OLUMSUZ", "error")
+
+
+if np.isnan(cfo):
+    nak_p = np.nan
 else:
-    cari = ca / cl if cl and cl > 0 else np.nan
-    asit = (ca - (0 if np.isnan(stok) else stok)) / cl if cl and cl > 0 and not np.isnan(ca) else np.nan
-    nkt = nakit / cl if cl and cl > 0 else np.nan
-    nis = ca - cl
-    cfo_ni = cfo / ni0 if ni0 and ni0 > 0 and not np.isnan(cfo) else np.nan
-    op_ni = ni0 / op0 if op0 and op0 > 0 and not np.isnan(ni0) else np.nan
-    satirlar = [
-        ("Esas faaliyet kârı", tl(op0), "", "Şirketin asıl işinden kazancı."),
-        ("Net dönem kârı", tl(ni0), "✅" if ni0 > 0 else "⚠️", "Tüm gelir ve giderler sonrası kâr. Negatifse zarar."),
-        ("Dönen varlıklar", tl(ca), "", "1 yıl içinde nakde dönecek varlıklar (nakit, alacak, stok)."),
-        ("Kısa vadeli yükümlülükler", tl(cl), "", "1 yıl içinde ödenecek borçlar."),
-        ("Dönen varlık / kısa vadeli borç (cari oran)", f2(cari), "✅" if cari >= 1.5 else "~" if cari >= 1 else "⚠️", "1,5 üstü rahat, 1 altı kısa vadede sıkışma riski."),
-        ("Asit-test oranı (stoksuz)", f2(asit), "✅" if asit >= 1 else "~" if asit >= 0.7 else "⚠️", "Stok satılamasa da borç karşılanır mı."),
-        ("Nakit oranı (nakit / kısa vadeli borç)", f2(nkt), "✅" if nkt >= 0.3 else "~" if nkt >= 0.1 else "⚠️", "En sert likidite testi; 0,3 üstü iyi."),
-        ("Net işletme sermayesi", tl(nis), "✅" if nis > 0 else "⚠️", "Dönen varlık eksi kısa vadeli borç; pozitif olması beklenir."),
-        ("Nakit / dönen varlık", f2(nakit / ca * 100 if ca and ca > 0 else np.nan, 0, "%"), "", "Dönen varlıkların ne kadarı gerçek nakit."),
-        ("Net kâr / esas faaliyet kârı", f2(op_ni), "~" if op_ni > 1.5 else "✅" if op_ni >= 0.3 else "⚠️",
-         "1,5 üstü: net kâr asıl işten fazla; parasal kazanç, finansal gelir veya tek seferlik kalem olabilir. 0,3 altı: finansman gideri ve vergi kârı eritiyor."),
-        ("İşletme nakit akışı / net kâr", f2(cfo_ni), "✅" if cfo_ni >= 0.8 else "⚠️", "Kâr gerçek nakde dönüyor mu (0,8 üstü iyi). Enflasyon muhasebesi etkileyebilir."),
-        ("Net borç", tl(debt - nakit) if not np.isnan(debt) else "-", "✅" if not np.isnan(debt) and debt - nakit < 0 else "", "Negatifse şirket net nakit pozisyonunda."),
-    ]
-    SD = pd.DataFrame(satirlar, columns=["Gösterge", "Değer", "Durum", "Ne anlama geliyor"])
-    SD.loc[SD["Değer"] == "-", "Durum"] = "Veri yok"
-    st.dataframe(SD, hide_index=True, use_container_width=True)
-    lin = lambda x, lo, hi: float(np.clip((x - lo) / (hi - lo), 0, 1) * 100) if not np.isnan(x) else np.nan
-    pp = [lin(cari, 0.8, 2.0), lin(asit, 0.6, 1.5), lin(nkt, 0.05, 0.5), lin(cfo_ni, 0, 1.2)]
-    pp = [x for x in pp if not np.isnan(x)]
-    lik = float(np.mean(pp)) if pp else np.nan
-    if not np.isnan(lik):
-        st.markdown(f"**Likidite ve nakit puanı: {lik:.0f}/100** ({'güçlü' if lik >= 65 else 'orta' if lik >= 40 else 'zayıf'})")
-        st.progress(int(lik))
+    nak_p = 85 if cfo > 0 and (np.isnan(cfo_ni) or cfo_ni >= 0.8) else 55 if cfo > 0 else 15
+if np.isnan(ni0):
+    kar_p = np.nan
+else:
+    kar_p = 85 if ni0 > 0 and (np.isnan(op0) or op0 > 0) else 50 if ni0 > 0 else 15
+if np.isnan(nb_oz):
+    brc_p = np.nan if np.isnan(nborc) else (85 if nborc < 0 else 50)
+else:
+    brc_p = 85 if nb_oz <= 0.3 else 55 if nb_oz <= 1.0 else 20
 
-    st.markdown("#### Dönem dönem karşılaştırma")
-    kal = [("Hasılat", fin, ["Total Revenue"]), ("Esas faaliyet kârı", fin, ["Operating Income", "EBIT"]), ("Net dönem kârı", fin, ["Net Income"]),
+kart = [
+    ("💧 Likidite", hukum(lik), "Kısa vadeli borçları ödeme gücü" + ("" if np.isnan(cari) else f": her 1 ₺ borca {cari:.2f} ₺ dönen varlık var.")),
+    ("🌊 Nakit akışı", hukum(nak_p), "Şirketin işinden nakit girişi" + ("" if np.isnan(cfo) else (": nakit girişi var." if cfo > 0 else ": nakit çıkışı var."))),
+    ("💵 Kâr", hukum(kar_p), "Dönem sonucu" + ("" if np.isnan(ni0) else (": kâr açıklandı." if ni0 > 0 else ": zarar açıklandı."))),
+    ("🏦 Borç", hukum(brc_p), "Net borç yükü" + ("" if np.isnan(nborc) else (": nakit borçtan fazla." if nborc < 0 else ": borç nakitten fazla."))),
+]
+cols = st.columns(4)
+for cw, (ad_, (etiket, tip), ack) in zip(cols, kart):
+    getattr(cw, tip)(f"**{ad_}**\n\n### {etiket}\n\n{ack}")
+if not np.isnan(lik):
+    st.progress(int(lik), text=f"Likidite puanı {lik:.0f}/100 (65 üstü olumlu, 40 altı olumsuz)")
+
+
+def tablo(satirlar):
+    D_ = pd.DataFrame(satirlar, columns=["Gösterge", "Değer", "Durum", "Ne demek?"])
+    st.dataframe(D_, hide_index=True, use_container_width=True,
+                 column_config={"Gösterge": st.column_config.TextColumn(width="medium"), "Değer": st.column_config.TextColumn(width="small"),
+                                "Durum": st.column_config.TextColumn(width="small"), "Ne demek?": st.column_config.TextColumn(width="large")})
+
+
+st.markdown("### 💵 Kâr durumu")
+tablo([
+    ("Satış geliri (hasılat)", tl(rev0), "—", "Şirketin dönemde sattığı mal ve hizmetin toplamı."),
+    ("Esas faaliyet kârı", tl(op0), POS if op0 > 0 else NEG if op0 <= 0 else YOK, "Asıl işten kazanç. Pozitifse şirket asıl işinde kâr ediyor." if not np.isnan(op0) else "Veri yok."),
+    ("Faaliyet marjı", f2(fmarj, 1, "%"), dur(fmarj, 15, 5), "Her 100 ₺ satıştan kaç ₺ asıl işten kâr kalıyor."),
+    ("Net dönem kârı", tl(ni0), POS if ni0 > 0 else NEG if ni0 <= 0 else YOK, "Tüm gelir, gider, faiz ve vergiden sonra kalan. Negatifse zarar."),
+    ("Net kâr / esas faaliyet kârı", f2(op_ni), YOK if np.isnan(op_ni) else POS if 0.3 <= op_ni <= 1.5 else MID,
+     "Yaklaşık 0,3-1,5 normaldir. Çok yüksekse kâr asıl işten değil, parasal kazanç veya tek seferlik gelirden gelmiş olabilir. Çok düşükse faiz ve vergi kârı eritiyor."),
+])
+
+st.markdown("### 💧 Likidite: kısa vadeli borçlar ödenebiliyor mu?")
+tablo([
+    ("Dönen varlıklar", tl(ca), "—", "Bir yıl içinde nakde dönecek her şey: nakit, alacaklar, stok."),
+    ("Kısa vadeli borçlar", tl(cl), "—", "Bir yıl içinde ödenmesi gereken borçlar."),
+    ("Cari oran", f2(cari), dur(cari, 1.5, 1.0), "Dönen varlık ÷ kısa vadeli borç. 1,5 üstü rahat, 1 altı kısa vadede sıkışma riski demek."),
+    ("Asit-test oranı", f2(asit), dur(asit, 1.0, 0.7), "Stok satılamasa bile borç karşılanır mı? 1 üstü iyidir."),
+    ("Nakit oranı", f2(nkt), dur(nkt, 0.3, 0.1), "Sadece eldeki nakitle borcun ne kadarı ödenir. 0,3 üstü iyidir."),
+    ("Net işletme sermayesi", tl(nis), YOK if np.isnan(nis) else POS if nis > 0 else NEG, "Dönen varlık eksi kısa vadeli borç. Pozitifse kısa vadede açık yok."),
+])
+
+st.markdown("### 🌊 Nakit akışı ve borç")
+tablo([
+    ("İşletme nakit akışı", tl(cfo), YOK if np.isnan(cfo) else POS if cfo > 0 else NEG, "Şirketin asıl işinden kasaya giren veya çıkan nakit. Pozitif olması beklenir."),
+    ("Nakit akışı / net kâr", f2(cfo_ni), dur(cfo_ni, 0.8, 0.4), "Kâr gerçek nakde dönüyor mu? 0,8 üstü iyi. Düşükse kâr kâğıt üzerinde kalmış olabilir."),
+    ("Eldeki nakit", tl(nakit), "—", "Kasadaki ve bankadaki para."),
+    ("Finansal borç", tl(debt), "—", "Bankalara ve tahvil sahiplerine borç."),
+    ("Net borç", tl(nborc), YOK if np.isnan(nborc) else POS if nborc < 0 else MID, "Borç eksi nakit. Eksi çıkarsa şirket net nakit pozisyonundadır (iyi)."),
+    ("Net borç / özkaynak", f2(nb_oz), dur(nb_oz, 0.3, 1.0, yuksek=False), "Borç yükünün şirket büyüklüğüne oranı. 0,3 altı düşük, 1 üstü yüksek."),
+])
+
+st.markdown("### 📋 Şirket büyüklüğü ve çarpanlar")
+tablo([
+    ("Piyasa değeri", tl(pd_tl), "—", "Borsanın şirkete biçtiği toplam değer (fiyat × pay sayısı)."),
+    ("Piyasa değeri (USD)", "-" if np.isnan(usd) or np.isnan(pd_tl) else f"{pd_tl / usd / 1e9:,.2f} Mr $", "—", "Aynı değerin dolar karşılığı." + ("" if np.isnan(usd) else f" Kur: {usd:.2f}.")),
+    ("Ödenmiş sermaye", tl(sermaye), "—", "Ortakların kâğıt üzerindeki toplam sermayesi."),
+    ("Özkaynak", tl(oz), "—", "Varlıklardan borçlar çıkınca ortaklara kalan değer."),
+    ("Net kâr (son 12 ay)", tl(net12 if not np.isnan(net12) else eps * pay), "—", "Son dört çeyreğin toplam net kârı."),
+    ("Son dönem net kâr", tl(ni0), "—", f"Son bilanço dönemi: {donem}."),
+    ("F/K", f2(fk, 1), dur(fk, 10, 20, yuksek=False) if not np.isnan(fk) and fk > 0 else YOK, "Fiyat ÷ hisse başı kâr. Kârın kaç katı ödendiğini gösterir. Düşük ucuz sayılır."),
+    ("PD/DD", f2(pddd), dur(pddd, 1.5, 3, yuksek=False) if not np.isnan(pddd) and pddd > 0 else YOK, "Piyasa değeri ÷ özkaynak. 1'in altı defter değerinden ucuz demek."),
+    ("FD/FAVÖK", f2(fdf, 1), dur(fdf, 8, 14, yuksek=False) if not np.isnan(fdf) and fdf > 0 else YOK, "Borç dahil şirket değeri ÷ faaliyet kârı. Düşük ucuz sayılır."),
+    ("Hisse başı kâr (EPS)", f2(eps) + " ₺", YOK if np.isnan(eps) else POS if eps > 0 else NEG, "Her bir hisseye düşen yıllık kâr."),
+    ("Defter değeri (hisse başı)", f2(bvps) + " ₺", "—", "Hisse başına düşen özkaynak."),
+    ("Temettü verimi", f2(tv, 1, "%") if not np.isnan(tv) else "-", "—", "Yıllık temettünün fiyata oranı."),
+    ("Toplam pay (lot)", "-" if np.isnan(pay) else f"{pay/1e6:,.1f} Mn", "—", "Şirketin toplam hisse sayısı. 1 lot = 1 hisse."),
+    ("Dolaşımdaki pay (lot)", "-" if np.isnan(flt) else f"{flt/1e6:,.1f} Mn", "—",
+     "Borsada serbestçe işlem gören pay." + ("" if np.isnan(flt) or np.isnan(pay) or pay <= 0 else f" Halka açıklık yaklaşık %{flt / pay * 100:.0f}.")),
+])
+
+if bs is not None and fin is not None:
+    kal = [("Satış geliri", fin, ["Total Revenue"]), ("Esas faaliyet kârı", fin, ["Operating Income", "EBIT"]), ("Net dönem kârı", fin, ["Net Income"]),
            ("Dönen varlıklar", bs, ["Current Assets"]), ("Nakit", bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]),
-           ("Kısa vadeli yükümlülükler", bs, ["Current Liabilities"]), ("Toplam varlıklar", bs, ["Total Assets"]), ("Özkaynak", bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]),
-           ("Toplam finansal borç", bs, ["Total Debt"]), ("İşletme nakit akışı", cf, ["Operating Cash Flow"])]
-    n = min(4, bs.shape[1])
-    kol = [str(bs.columns[i]) for i in range(n)]
-    T = pd.DataFrame([[ad_] + [tl(g(df_, nm_, i)) for i in range(n)] for ad_, df_, nm_ in kal], columns=["Kalem"] + kol)
-    st.dataframe(T, hide_index=True, use_container_width=True)
-    st.caption("Sütunlar bilanço dönemleridir (en yeni solda). Kümülatif (3A, 6A, 9A, yıllık) raporlama ve enflasyon muhasebesi (TMS 29) nedeniyle dönemler arası karşılaştırmada dikkatli ol; KAP'tan doğrula.")
+           ("Kısa vadeli borçlar", bs, ["Current Liabilities"]), ("Toplam varlıklar", bs, ["Total Assets"]), ("Özkaynak", bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]),
+           ("Finansal borç", bs, ["Total Debt"]), ("İşletme nakit akışı", cf, ["Operating Cash Flow"])]
+    nn = min(4, bs.shape[1])
+    T = pd.DataFrame([[ad_] + [tl(g(df_, nm_, i)) for i in range(nn)] for ad_, df_, nm_ in kal], columns=["Kalem"] + [str(bs.columns[i]) for i in range(nn)])
+    with st.expander("📅 Dönem dönem karşılaştırma (en yeni solda)"):
+        st.dataframe(T, hide_index=True, use_container_width=True)
+        st.caption("Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
 
+with st.expander("✅ Veri doğru mu? Hızlı kontrol"):
+    kt = []
+    cm = num(r.get("CariOran"))
+    if not np.isnan(cari) and not np.isnan(cm):
+        kt.append(("Cari oran", f"Bu sayfa {cari:.2f}, uygulamanın diğer motoru {cm:.2f}", "🟢 Uyumlu" if abs(cari - cm) / max(cm, 0.01) < 0.15 else "🔴 Uyumsuz: KAP'tan bak"))
+    if not np.isnan(pd_tl) and not np.isnan(oz) and oz > 0 and not np.isnan(pddd):
+        hes = pd_tl / oz
+        kt.append(("PD/DD", f"Piyasa değeri ÷ özkaynak = {hes:.2f}, kaynaktaki PD/DD {pddd:.2f}", "🟢 Uyumlu" if abs(hes - pddd) / max(pddd, 0.01) < 0.2 else "🟡 Fark var (pay sayısı veya dönem farkı)"))
+    if not np.isnan(pay) and not np.isnan(fiyat) and not np.isnan(pd_tl) and pd_tl > 0:
+        hm = pay * fiyat
+        kt.append(("Piyasa değeri", f"Pay sayısı × fiyat = {tl(hm)}, kaynaktaki değer {tl(pd_tl)}", "🟢 Uyumlu" if abs(hm - pd_tl) / pd_tl < 0.1 else "🟡 Fark var"))
+    if not np.isnan(ta) and not np.isnan(ca):
+        kt.append(("Dönen varlık / toplam varlık", f"%{ca / ta * 100:.0f}", "🟢 Makul" if 0 < ca <= ta else "🔴 Hatalı olabilir"))
+    kt.append(("Kaynak ve dönem", f"{B_['kaynak']} · {donem}", "ℹ️ Bilgi"))
+    st.dataframe(pd.DataFrame(kt, columns=["Kontrol", "Sonuç", "Durum"]), hide_index=True, use_container_width=True)
+    st.caption("Uyumsuz çıkan rakamı KAP'taki resmi bilançodan teyit et. Veri sağlayıcı bazen eski dönem veya kümülatif rakam verebilir.")
 
 def gemini(sis, paket, tavan=8000):
     import requests
@@ -214,28 +294,28 @@ def gemini(sis, paket, tavan=8000):
     return None, " | ".join(hata_l)
 
 
-st.markdown("### 🤖 Yapay zeka bilanço okuması")
-if st.button("🧠 Tam bilanço analizini başlat"):
+st.markdown("### 🤖 Yapay zeka yorumu")
+st.caption("Yukarıdaki tüm rakamları okuyup sade bir dille anlatır.")
+if st.button("🧠 Bilançoyu yapay zekaya okut"):
     L = [f"Hisse: {sec} ({r.get('Ad', sec)}), sektör {r.Sektor}, fiyat {fiyat:.2f} TL. Bilanço kaynağı {B_['kaynak']}, son dönem {donem}. Tutarlar TL."]
-    L += [f"Piyasa değeri={tl(pd_tl)}; USD karşılığı={'-' if np.isnan(usd) else round(pd_tl / usd / 1e9, 2)} milyar $; ödenmiş sermaye={tl(sermaye)}; özkaynak={tl(oz)}",
+    L += [f"Piyasa değeri={tl(pd_tl)}; USD karşılığı={'-' if np.isnan(usd) or np.isnan(pd_tl) else round(pd_tl / usd / 1e9, 2)} milyar $; ödenmiş sermaye={tl(sermaye)}; özkaynak={tl(oz)}",
           f"Net kâr 12 ay={tl(net12)}; son dönem net kâr={tl(ni0)}; esas faaliyet kârı={tl(op0)}; hasılat={tl(rev0)}",
           f"FD/FAVÖK={f2(fdf,1)}; F/K={f2(fk,1)}; EPS={f2(eps)}; PD/DD={f2(pddd)}; defter değeri/hisse={f2(bvps)}; temettü verimi={f2(tv,1)}%",
-          f"Toplam pay={f2(pay/1e6 if not np.isnan(pay) else np.nan,1)} Mn; dolaşımdaki pay={f2(flt/1e6 if not np.isnan(flt) else np.nan,1)} Mn",
-          f"Dönen varlıklar={tl(ca)}; nakit={tl(nakit)}; stok={tl(stok)}; ticari alacak={tl(alacak)}; kısa vadeli yükümlülük={tl(cl)}; toplam varlık={tl(ta)}; finansal borç={tl(debt)}; işletme nakit akışı={tl(cfo)}"]
+          f"Dönen varlıklar={tl(ca)}; nakit={tl(nakit)}; stok={tl(stok)}; ticari alacak={tl(alacak)}; kısa vadeli borç={tl(cl)}; toplam varlık={tl(ta)}; finansal borç={tl(debt)}; işletme nakit akışı={tl(cfo)}",
+          f"Cari oran={f2(cari)}; asit-test={f2(asit)}; nakit oranı={f2(nkt)}; nakit akışı/net kâr={f2(cfo_ni)}; net kâr/esas faaliyet kârı={f2(op_ni)}; net borç/özkaynak={f2(nb_oz)}",
+          f"Sayfa hükümleri: likidite {kart[0][1][0]}, nakit akışı {kart[1][1][0]}, kâr {kart[2][1][0]}, borç {kart[3][1][0]}"]
     if "T" in globals():
         L.append("Dönem tablosu:\n" + T.to_csv(index=False))
-    for c_ in ["KararPuan", "Skor", "Kalite", "Nakit", "NakitNeden", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "ROEraw", "ROIC", "NetBorcFAVOK", "FaizKarsilama", "CariOran", "NetMarj", "FaalMarj", "Buyume", "KarBuyume"]:
+    for c_ in ["KararPuan", "Kalite", "Nakit", "NakitNeden", "Altman", "AltmanBolge", "Piotroski", "Beneish", "BeneishDurum", "ROEraw", "ROIC", "NetBorcFAVOK", "FaizKarsilama", "Buyume", "KarBuyume"]:
         if c_ in r.index and pd.notna(r[c_]):
             L.append(f"{c_}={r[c_]}")
-    sis = ("Sen kıdemli bir bilanço analistisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe ve sade yaz; rakamları yorumla. Çıktıyı şu başlıklarla ver: "
-           "1) Özet: şirketin finansal durumu 3-4 cümle. "
-           "2) Puanlar (100 üzerinden, kısa gerekçeli): Genel finansal sağlık, Kârlılık kalitesi, Likidite ve nakit, Borç/risk. "
-           "3) Kâr okuması: esas faaliyet kârı ile net kâr arasındaki fark neden oluşuyor (finansman gideri, parasal kazanç, vergi, tek seferlik); kâr kalitesi. "
-           "4) Likidite ve nakit: dönen varlıklar, kısa vadeli borç, cari ve asit-test, nakit oranı, işletme nakit akışı; kısa vadeli borç ödeme gücü. "
-           "5) Dönem karşılaştırması: önceki dönemlere göre iyileşme veya bozulma. "
-           "6) Çarpanlar ve değerleme: F/K, PD/DD, FD/FAVÖK, temettü; piyasa değeri bilançoyla uyumlu mu. "
-           "7) Güçlü yönler. 8) Uyarılar ve riskler (her biri nedeniyle). 9) Takip edilecek kalemler: hangi rakam hangi seviyeye gelirse durum iyileşir veya bozulur. "
-           "Verinin eksik olduğu kalemleri açıkça belirt. Enflasyon muhasebesi ve kümülatif raporlama uyarısını ekle. Al/sat çağrısı, hedef fiyat veya yatırım tavsiyesi verme; sonda tek cümleyle bunun model çıktısı olduğunu belirt. En fazla 900 kelime.")
+    sis = ("Sen bilanço okuyan bir analistsin. Çok sade, kısa cümlelerle ve teknik terim kullanmadan yaz; kullanırsan hemen parantez içinde açıkla. Sadece verilen veriyi kullan, uydurma. "
+           "Şu başlıkları kullan: 1) Tek cümlelik sonuç: şirketin likidite ve nakit durumu OLUMLU, KARIŞIK veya OLUMSUZ mu. "
+           "2) Puanlar (100 üzerinden, tek satır gerekçeli): Likidite, Nakit akışı, Kâr kalitesi, Borç, Genel. "
+           "3) Neden böyle? En fazla 5 madde, rakamla. "
+           "4) Olumlu yönler (en fazla 3). 5) Uyarılar (en fazla 4, her birinin nedeni). "
+           "6) Önceki dönemlere göre iyileşiyor mu bozuluyor mu. 7) Takip edilecekler: hangi rakam hangi seviyeye gelirse durum değişir. "
+           "Eksik veriyi açıkça belirt. Al/sat çağrısı veya hedef fiyat verme; sonda tek cümleyle bunun model çıktısı olduğunu yaz. En fazla 500 kelime.")
     with st.spinner("Bilanço okunuyor..."):
         yan, md = gemini(sis, "\n".join(L))
     if yan:
