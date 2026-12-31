@@ -264,17 +264,13 @@ with tabs[2]:
 with tabs[3]:
     try:
         import grafik as GR
-        g1, g2, g3 = st.columns([2, 1, 1])
-        per = g1.radio("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl (haftalık)"], index=1, horizontal=True, key="derin_per")
-        gs = g2.checkbox("Destek/direnç", value=True, key="derin_seviye")
-        gr_ = g3.checkbox("RSI göster", value=False, key="derin_rsi")
+        g1, g2 = st.columns([1, 2])
+        per = g1.radio("Dönem", ["3 ay", "6 ay", "1 yıl", "2 yıl (haftalık)"], index=1, key="derin_per")
+        ind = g2.multiselect("Göstergeler", GR.SECENEKLER, default=["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Destek/Direnç", "Hacim"], key="derin_ind")
+        dok = st.checkbox("Grafiği dokunarak incele (kapalıyken sayfa kaydırması rahat olur)", value=False, key="derin_dok")
         bars_, fr_ = {"3 ay": (63, "D"), "6 ay": (130, "D"), "1 yıl": (250, "D"), "2 yıl (haftalık)": (104, "W")}[per]
-        fig_ = GR.temiz(sec, bars_, fr_, gr_, gs)
-        st.plotly_chart(fig_, use_container_width=True, config={"displayModeBar": False, "scrollZoom": False})
-        st.caption("Yeşil mum yükseliş, kırmızı mum düşüş. Turuncu, mavi ve mor çizgiler 20, 50 ve 200 günlük ortalamalardır. Alt panelde hacim görünür.")
-        with st.expander("Detaylı grafik (formasyon, tepe-dip ve sinyal işaretleriyle)"):
-            fig2_, a_ = RD.chart(sec, freq="W" if fr_ == "W" else "D")
-            st.plotly_chart(fig2_, use_container_width=True, config={"displayModeBar": False, "staticPlot": True})
+        st.plotly_chart(GR.temiz(sec, bars_, fr_, ind), use_container_width=True, config=GR.config(dok))
+        st.caption("Yeşil mum yükseliş, kırmızı mum düşüş. Mavi bant Bollinger (20 gün ±2 sapma). Fibonacci seçilirse seçili dönemin en düşük ve en yüksek noktasından otomatik çizilir; sarı alan 0,382-0,618 bölgesidir.")
     except Exception as ex:
         st.caption(f"Grafik çizilemedi: {ex}")
     t1, t2, t3, t4 = st.columns(4)
