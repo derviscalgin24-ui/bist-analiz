@@ -71,6 +71,10 @@ if S is None or S.empty:
     st.stop()
 
 sem = sorted(S.Sembol)
+if "derin_git" in st.session_state:
+    _g = st.session_state.pop("derin_git")
+    if _g in sem:
+        st.session_state["derin_hisse"] = _g
 sec = st.selectbox("Hisse seç (yazarak arayabilirsin)", sem, index=sem.index("THYAO") if "THYAO" in sem else 0, key="derin_hisse")
 r = S[S.Sembol == sec].iloc[0]
 vr = V[V.Sembol == sec].iloc[0] if len(V) else None
