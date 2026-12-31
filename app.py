@@ -23,6 +23,9 @@ import kap_veri as KAPV
 import radar as RD
 
 st.set_page_config(page_title="BIST Analiz Merkezi", layout="wide", page_icon="📈")
+import kilit as _KL
+_KL.kur()
+
 st.title("📈 BIST Analiz Merkezi")
 st.caption("Gecikmeli gün sonu verisi (Yahoo Finance). Yatırım tavsiyesi değildir; skorlar aday daraltma aracıdır.")
 import os as _os, gzip as _gz, shutil as _sh
