@@ -99,7 +99,7 @@ h3.metric("Sistem sinyali", str(r.MotorSinyal), str(r.Sinyal), delta_color="off"
 h4.metric("Makul değer", f(num(r.get("MakulDeger"))) + " ₺", f"%{num(r.get('GuvenlikMarji')):.0f} güvenlik marjı" if pd.notna(r.get("GuvenlikMarji")) else None, delta_color="off")
 h5.metric("Veri güveni", f"%{r.VeriGuveni:.0f}")
 
-tabs = st.tabs(["🎯 Puanlar", "💎 Değerleme", "📊 Temel ve çarpanlar", "📈 Teknik ve formasyon", "📰 Haber / KAP", "🤖 Yapay zeka derin analiz"])
+tabs = st.tabs(["🎯 Puanlar", "💎 Değerleme", "📊 Temel ve çarpanlar", "📈 Teknik ve formasyon", "📰 Haber / KAP", "🏦 Kurum ve analist", "🤖 Yapay zeka derin analiz"])
 
 # ---------------- PUANLAR ----------------
 with tabs[0]:
@@ -374,8 +374,93 @@ with tabs[4]:
     except Exception:
         pass
 
-# ---------------- YAPAY ZEKA ----------------
+# ---------------- KURUM VE ANALİST ----------------
+@st.cache_data(ttl=3600, show_spinner="Analist verisi alınıyor...")
+def analist_verisi(sym):
+    import yfinance as yf
+    t = yf.Ticker(sym + ".IS"); o = {}
+    for ad_, fn in [("info", lambda: t.info), ("oneri", lambda: t.recommendations), ("degisim", lambda: t.upgrades_downgrades),
+                    ("fon", lambda: t.mutualfund_holders), ("kurum", lambda: t.institutional_holders), ("sahip", lambda: t.major_holders)]:
+        try:
+            o[ad_] = fn()
+        except Exception:
+            o[ad_] = None
+    return o
+
+
 with tabs[5]:
+    fv = num(r.get("MakulDeger")); fiy = float(r.Fiyat); hm = num(r.get("Hedef12A"))
+    st.markdown("#### 💵 Fiyat, adil değer ve hedef")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Güncel fiyat", f"{fiy:.2f} ₺")
+    k2.metric("Adil (makul) değer", f"{f(fv)} ₺")
+    k3.metric("İskonto oranı", "-" if np.isnan(fv) else f"%{(1 - fiy / fv) * 100:+.0f}", "adil değere göre", delta_color="off")
+    k4.metric("12 ay model hedefi", f"{f(hm)} ₺")
+    if not np.isnan(fv):
+        st.dataframe(pd.DataFrame([(f"%{m} güvenlik marjlı alım fiyatı", round(fv * (1 - m / 100), 2),
+                                   "fiyat bu seviyenin altında" if fiy <= fv * (1 - m / 100) else f"fiyata göre %{(fv * (1 - m / 100) / fiy - 1) * 100:+.0f}")
+                                  for m in (20, 30, 40)], columns=["İskontolu fiyat", "₺", "Durum"]), hide_index=True, use_container_width=True)
+    try:
+        A = analist_verisi(sec); info = A.get("info") or {}
+    except Exception as ex:
+        A = {}; info = {}; st.caption(f"Analist verisi alınamadı: {ex}")
+    st.markdown("#### 🏦 Analist ve aracı kurum görüşleri (veri sağlayıcı)")
+    hf = num(info.get("targetMeanPrice")); n_an = info.get("numberOfAnalystOpinions")
+    if not np.isnan(hf):
+        b1, b2, b3, b4 = st.columns(4)
+        b1.metric("Ortalama hedef", f"{hf:.2f} ₺", f"%{(hf / fiy - 1) * 100:+.1f}", delta_color="off")
+        b2.metric("En yüksek / en düşük", f"{f(num(info.get('targetHighPrice')))} / {f(num(info.get('targetLowPrice')))}")
+        b3.metric("Analist sayısı", str(n_an) if n_an else "-")
+        b4.metric("Genel öneri", str(info.get("recommendationKey", "-")), f"ort. {f(num(info.get('recommendationMean')),1)} (1=güçlü al, 5=sat)", delta_color="off")
+    else:
+        st.info("Veri sağlayıcıda bu hisse için analist hedef fiyatı yok.")
+    ro = A.get("oneri")
+    if isinstance(ro, pd.DataFrame) and len(ro):
+        try:
+            z = ro.iloc[0]
+            gal = int(z.get("strongBuy", 0)) + int(z.get("buy", 0)); tut = int(z.get("hold", 0)); sat_ = int(z.get("sell", 0)) + int(z.get("strongSell", 0)); top = gal + tut + sat_
+            if top:
+                st.markdown(f"**Tavsiye dağılımı ({top} görüş):** Al {gal} (%{gal / top * 100:.0f}) · Tut {tut} (%{tut / top * 100:.0f}) · Sat {sat_} (%{sat_ / top * 100:.0f})")
+                st.bar_chart(pd.DataFrame({"Görüş sayısı": [gal, tut, sat_]}, index=["Al", "Tut", "Sat"]))
+        except Exception:
+            pass
+    dg = A.get("degisim")
+    if isinstance(dg, pd.DataFrame) and len(dg):
+        st.markdown("**Kurum bazlı son tavsiye ve hedef değişiklikleri**")
+        st.dataframe(dg.head(15).reset_index(), hide_index=True, use_container_width=True)
+    fo = A.get("fon")
+    if isinstance(fo, pd.DataFrame) and len(fo):
+        st.markdown(f"**Hisseyi tutan fonlar ({len(fo)} kayıt)**")
+        st.dataframe(fo.head(15), hide_index=True, use_container_width=True)
+    else:
+        st.caption("Fon sayısı: ücretsiz veri sağlayıcıda bu hisse için fon listesi yok. TEFAS fon portföy dağılımları gerekir.")
+    ku = A.get("kurum")
+    if isinstance(ku, pd.DataFrame) and len(ku):
+        st.markdown("**Kurumsal ortaklar**"); st.dataframe(ku.head(10), hide_index=True, use_container_width=True)
+    st.caption("Bu bölüm veri sağlayıcıdan gelir; BIST hisselerinin çoğunda kurum ve fon bilgisi eksik olabilir. Doğruluğu garanti edilmez.")
+
+    st.markdown("#### 🌍 Aracı kurum raporları ve yabancı alım-satım (internet taraması)")
+    st.caption("BofA, HSBC, JP Morgan, Goldman Sachs, Morgan Stanley, Citi gibi kurumların bu hisseye bakışı ve yabancı alım/satım haberleri aranır. "
+               "AKD ve takas listesi ücretsiz otomatik veriyle gelmez; yalnızca haberlerde geçenler bulunabilir.")
+    if st.button("🔎 Kurum raporlarını ve yabancı akışını tara", key="derin_kurum"):
+        sis = ("Sen BIST araştırma asistanısın. Verilen hisse için internette son 90 günü ara. Türkçe, sade, maddeler halinde yaz; uydurma, bulamadığına 'bulunamadı' yaz. Başlıklar: "
+               "1) Aracı kurum ve banka tavsiyeleri: kurum adı, tavsiye (al/tut/sat), hedef fiyat, tarih. Özellikle BofA, HSBC, JP Morgan, Goldman Sachs, Morgan Stanley, Citi, Ak Yatırım, İş Yatırım ve yerli kurumlar. "
+               "2) Tavsiye oranı: bulduğun tavsiyelerin kaçı al, kaçı tut, kaçı sat. "
+               "3) Ortalama hedef fiyat ve güncel fiyata göre yüzde. "
+               "4) Beklenti raporlarının kısa özeti: kurumlar kâr, marj, büyüme için ne bekliyor. "
+               "5) Yabancı yatırımcı hareketi: BofA, HSBC veya diğer yabancı kurumların bu hisseyi alım-satım listelerinde, en çok alınan/satılan hisse haberlerinde geçip geçmediği; yabancı payı eğilimi. Haberde yoksa 'listelerde bulunamadı'. "
+               "6) Hisseyi tutan fon sayısı veya fon pozisyonu bilgisi (varsa). Her maddede tarih ve kaynağı yaz. Yatırım tavsiyesi verme. En fazla 500 kelime.")
+        with st.spinner("Kurum raporları taranıyor..."):
+            yan, md, kay = gemini(sis, f"Hisse: {sec} ({ad}), sektör {r.Sektor}. Güncel fiyat {fiy:.2f} TL. Bugünün tarihi: {r.Tarih}.", arama=True)
+        if yan:
+            st.caption(f"Model: {md}"); st.markdown(yan)
+            for t_, u_ in kay[:8]:
+                st.markdown(f"- [{t_}]({u_})")
+        else:
+            st.error("Yanıt alınamadı."); st.code(md)
+
+# ---------------- YAPAY ZEKA ----------------
+with tabs[6]:
     st.markdown("Tüm motor çıktıları yapay zekaya verilir; derin, güncel bir analiz ve puanlama üretir.")
     if st.button("🧠 Derin analizi başlat", key="derin_ai"):
         sis = ("Sen kıdemli bir BIST hisse analisti ve risk denetçisisin. Sadece verilen veriyi kullan, veri uydurma, Türkçe ve sade yaz. Çıktıyı şu başlıklarla ver: "
