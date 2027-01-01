@@ -468,7 +468,7 @@ with tabs[14]:
                 ind_ = st.multiselect("Göstergeler ve sinyaller", GR.SECENEKLER, default=GR.RADAR_VARSAYILAN, key="radar_ind")
                 st.plotly_chart(GR.temiz(rs_, 130, "W" if fr_.startswith("Haftalık") else "D", ind_), use_container_width=True, config=GR.config(touch))
                 st.markdown(":green[▲ Yeşil]: yükseliş yönlü. :red[▼ Kırmızı]: düşüş yönlü. :blue[▲▼ Mavi]: genel trendin aksine dönüş uyarısı, teyit bekle. "
-                            ":green[⭐ Yeşil yıldız]: ayı tuzağı (satış kırılımı sahte çıktı, yükseliş olasılığı). ⭐ Sarı yıldız: boğa tuzağı (alış kırılımı sahte çıktı, düşüş olasılığı). "
+                            ":green[★ Yeşil yıldız]: ayı tuzağı (satış kırılımı sahte çıktı, yükseliş olasılığı). :orange[★ Sarı yıldız]: boğa tuzağı (alış kırılımı sahte çıktı, düşüş olasılığı). "
                             "Büyük üçgen ve renkli çizgi: trend başlangıcı. Küçük üçgen: trendle aynı yönde giriş (geri çekilme veya tepki sonrası). Noktalı çizgi: uyumsuzluğun izi. Model sinyalidir, yatırım tavsiyesi değildir.")
                 try:
                     GR.panel(rs_)
