@@ -271,6 +271,10 @@ with tabs[3]:
         bars_, fr_ = {"3 ay": (63, "D"), "6 ay": (130, "D"), "1 yıl": (250, "D"), "2 yıl (haftalık)": (104, "W")}[per]
         st.plotly_chart(GR.temiz(sec, bars_, fr_, ind), use_container_width=True, config=GR.config(dok))
         st.caption("Yeşil mum yükseliş, kırmızı mum düşüş. Mavi bant Bollinger (20 gün ±2 sapma). Fibonacci seçilirse seçili dönemin en düşük ve en yüksek noktasından otomatik çizilir; sarı alan 0,382-0,618 bölgesidir.")
+        try:
+            GR.panel(sec)
+        except Exception as ex_:
+            st.caption(f"Sinyal özeti hazırlanamadı: {ex_}")
     except Exception as ex:
         st.caption(f"Grafik çizilemedi: {ex}")
     t1, t2, t3, t4 = st.columns(4)
