@@ -3,6 +3,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 YESIL, KIRMIZI = "#16a34a", "#dc2626"
+UYARI, TUZAK = "#1d4ed8", "#eab308"
 SECENEKLER = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Bollinger", "Fibonacci", "Destek/Direnç", "Trend içi giriş sinyalleri", "Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları", "Hacim", "RSI", "MACD"]
 VARSAYILAN = ["Trend başlangıcı", "EMA 20", "EMA 50", "EMA 200", "Destek/Direnç", "Hacim"]
 RADAR_OPS = {"Uyumsuzluk sinyalleri", "Tuzaklar", "Formasyonlar", "Mum formasyonları"}
@@ -141,7 +142,7 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
         if "bb_mid" in t:
             fig.add_trace(go.Scatter(x=ix, y=t.bb_mid, mode="lines", line=dict(color="#0369a1", width=1.2, dash="dash"), name="Bollinger orta (SMA 20)", hovertemplate="%{y:.2f}"), row=1, col=1)
         lo, hi = min(lo, float(t.bb_lo.min())), max(hi, float(t.bb_up.max()))
-    for ad, k, renk, w in [("EMA 20", "ema20", "#f59e0b", 1.6), ("EMA 50", "ema50", "#2563eb", 1.6), ("EMA 200", "ema200", "#7c3aed", 2.0)]:
+    for ad, k, renk, w in [("EMA 20", "ema20", "#f59e0b", 1.6), ("EMA 50", "ema50", "#db2777", 1.6), ("EMA 200", "ema200", "#7c3aed", 2.0)]:
         if ad in secenek and k in t:
             fig.add_trace(go.Scatter(x=ix, y=t[k], name=ad, mode="lines", line=dict(color=renk, width=w), hovertemplate="%{y:.2f}"), row=1, col=1)
 
@@ -197,7 +198,7 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
                     continue
                 yukari = dv["yon"] > 0
                 uyumlu = (yukari and yt == 1) or ((not yukari) and yt == -1)
-                renk = (YESIL if yukari else KIRMIZI) if uyumlu else "#f59e0b"
+                renk = (YESIL if yukari else KIRMIZI) if uyumlu else UYARI
                 k = "low" if dv["kind"] == "dip" else "high"
                 fig.add_trace(go.Scatter(x=[t1, t2], y=[d[k].iloc[dv["i1"]], d[k].iloc[dv["i2"]]], mode="lines", line=dict(color=renk, width=2.2, dash="dot"), showlegend=False, hoverinfo="skip"), row=1, col=1)
                 for ri, kk in enumerate(alt, start=2):
@@ -217,12 +218,14 @@ def ciz(d, sym, bars=130, secenek=None, sup=None, res=None, stop=None, haftalik=
                 dt = tarih(tp["idx"])
                 if not gor(dt):
                     continue
-                yukari = tp["yon"] > 0; renk = YESIL if yukari else KIRMIZI; j = tp["idx"]
+                yukari = tp["yon"] > 0; j = tp["idx"]
                 y0 = float(d.low.iloc[j]) * 0.955 if yukari else float(d.high.iloc[j]) * 1.045
-                fig.add_shape(type="line", x0=dt, x1=ix[-1], y0=tp["seviye"], y1=tp["seviye"], line=dict(color=renk, width=1.2, dash="dot"), row=1, col=1)
-                fig.add_trace(go.Scatter(x=[dt], y=[y0], mode="markers+text", text=[tp["tip"].split(" (")[0] + (" → yükseliş olasılığı" if yukari else " → düşüş olasılığı")],
-                                         textposition="bottom center" if yukari else "top center", textfont=dict(size=10, color=renk), showlegend=False,
-                                         marker=dict(symbol="star", size=16, color=renk, line=dict(color="white", width=1)), hovertemplate=tp["ack"] + "<extra></extra>"), row=1, col=1)
+                ad = tp["tip"].split(" (")[0]
+                sonuc = "satıcılar tuzağa düştü → yükseliş olasılığı" if yukari else "alıcılar tuzağa düştü → düşüş olasılığı"
+                fig.add_shape(type="line", x0=dt, x1=ix[-1], y0=tp["seviye"], y1=tp["seviye"], line=dict(color=YESIL if yukari else TUZAK, width=1.4, dash="dot"), row=1, col=1)
+                fig.add_trace(go.Scatter(x=[dt], y=[y0], mode="markers+text", text=[f"{ad}: {sonuc}"],
+                                         textposition="bottom center" if yukari else "top center", textfont=dict(size=10, color="#166534" if yukari else "#854d0e"), showlegend=False,
+                                         marker=dict(symbol="star", size=18, color=YESIL if yukari else TUZAK, line=dict(color="#166534" if yukari else "#854d0e", width=1.2)), hovertemplate=tp["ack"] + "<extra></extra>"), row=1, col=1)
                 lo, hi = min(lo, y0 * 0.97), max(hi, y0 * 1.03)
         if "Mum formasyonları" in secenek:
             for cd in analiz.get("candles", []):
