@@ -276,15 +276,12 @@ def renkli_deger(v, onceki):
 def donem_html(basliklar, satirlar):
     h = ["<table style='width:100%;border-collapse:collapse;font-size:0.88rem'>",
          "<tr style='text-align:left;color:#6b7280;font-size:0.78rem'><th style='padding:6px 8px'>Kalem</th>"]
+    h.append("<th style='padding:6px 8px'>Son iki dönem farkı</th>")
     for bb in basliklar:
         h.append(f"<th style='padding:6px 8px'>{bb}</th>")
-    h.append("<th style='padding:6px 8px'>Son iki dönem farkı</th></tr>")
+    h.append("</tr>")
     for i_, (ad_, degerler) in enumerate(satirlar):
         arka = "#f9fafb" if i_ % 2 == 0 else "#ffffff"
-        h.append(f"<tr style='background:{arka};border-top:1px solid #eef0f2'><td style='padding:7px 8px;font-weight:600'>{ad_}</td>")
-        for j_, vv in enumerate(degerler):
-            onceki = degerler[j_ + 1] if j_ + 1 < len(degerler) else np.nan
-            h.append(f"<td style='padding:7px 8px'>{renkli_deger(vv, onceki)}</td>")
         v0 = degerler[0] if len(degerler) else np.nan
         v1 = degerler[1] if len(degerler) > 1 else np.nan
         if np.isnan(v0) or np.isnan(v1) or abs(v1) < 1:
@@ -293,7 +290,10 @@ def donem_html(basliklar, satirlar):
             yuz = (v0 - v1) / abs(v1) * 100
             rk = "#16a34a" if yuz > 0 else "#dc2626" if yuz < 0 else "#6b7280"
             fk_ = f"<span style='background:{rk};color:#fff;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>%{yuz:+.1f}</span>"
-        h.append(f"<td style='padding:7px 8px'>{fk_}</td>")
+        h.append(f"<tr style='background:{arka};border-top:1px solid #eef0f2'><td style='padding:7px 8px;font-weight:600'>{ad_}</td><td style='padding:7px 8px'>{fk_}</td>")
+        for j_, vv in enumerate(degerler):
+            onceki = degerler[j_ + 1] if j_ + 1 < len(degerler) else np.nan
+            h.append(f"<td style='padding:7px 8px'>{renkli_deger(vv, onceki)}</td>")
         h.append("</tr>")
     h.append("</table>")
     st.markdown("".join(h), unsafe_allow_html=True)
@@ -330,7 +330,7 @@ if qkol:
                 de.append(np.nan)
         qsat.append((ad_, de))
     donem_html(bas, qsat)
-    st.caption("En yeni çeyrek solda. Son sütun, en yeni iki çeyrek arasındaki yüzde farkı gösterir: yeşil artış, kırmızı azalış. Yeşil kutu: o kalem bir önceki çeyreğe göre arttı. Kırmızı kutu: azaldı. Gri: karşılaştırma yok. Kaynak Yahoo çeyrek tabloları; KAP'ta bazı şirketler kümülatif (3A, 6A, 9A) açıklar, o yüzden çeyrek rakamları KAP ile birebir tutmayabilir. Yatırım tavsiyesi değildir.")
+    st.caption("En yeni çeyrek solda. Soldaki ilk sütun, en yeni iki çeyrek arasındaki yüzde farkı gösterir: yeşil artış, kırmızı azalış. Yeşil kutu: o kalem bir önceki çeyreğe göre arttı. Kırmızı kutu: azaldı. Gri: karşılaştırma yok. Kaynak Yahoo çeyrek tabloları; KAP'ta bazı şirketler kümülatif (3A, 6A, 9A) açıklar, o yüzden çeyrek rakamları KAP ile birebir tutmayabilir. Yatırım tavsiyesi değildir.")
 else:
     st.info("Kaynakta 2026 çeyrek (3 aylık) bilanço dönemi bulunamadı. Bu durumda aşağıdaki dönem tablosu yıllık dönemleri gösterir.")
 
@@ -349,7 +349,7 @@ if bs is not None and fin is not None:
     eks = [ad_ for ad_, de in sat if all(np.isnan(x) for x in de)]
     if eks:
         st.warning("Kaynaktan hiç gelmeyen kalemler: " + ", ".join(eks) + ". Veri çekilemediği içindir, hesap hatası değil.")
-    st.caption("Yeşil kutu: bir önceki döneme göre artış, kırmızı: azalış. Son sütun: en yeni iki dönem arasındaki yüzde fark. Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
+    st.caption("Yeşil kutu: bir önceki döneme göre artış, kırmızı: azalış. Soldaki ilk sütun: en yeni iki dönem arasındaki yüzde fark. Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
 
 with st.expander("✅ Veri doğru mu? Hızlı kontrol"):
     kt = []
