@@ -112,7 +112,11 @@ st.plotly_chart(fig, use_container_width=True, config=GR.config())
 st.caption("Noktalı çizgi formasyonun iskeletidir: omuzlar/dipler ve boyun seviyesi. Yatay çizgiler boyun, hedef ve iptal seviyeleridir. Model sinyalidir, yatırım tavsiyesi değildir.")
 
 st.markdown("### 🧠 Sade yorum")
-T = FM.teyitler(d)
+try:
+    T = FM.teyitler(d)
+except Exception as _ex:
+    T = []
+    st.caption(f"Ek teyitler hazırlanamadı: {type(_ex).__name__}")
 if pl:
     for p in pl[:3]:
         st.markdown(f"**{p['Formasyon']} · {p['Yon']} · {p['Durum']}** (güven {p['Guven']}/100)")
@@ -133,7 +137,9 @@ st.markdown("**Ek teyitler**")
 for ad, yn, ac in T:
     st.markdown(f"- {ad}: {yn} · {ac}")
 uy = sum(1 for _, y, _ in T if y.startswith("🟢")) - sum(1 for _, y, _ in T if y.startswith("🔴"))
-if uy >= 2:
+if not T:
+    st.info("Ek teyit verisi bu hissede üretilemedi.")
+elif uy >= 2:
     st.success("Teyitler çoğunlukla yükseliş yönünde; formasyonla uyumlu.")
 elif uy <= -2:
     st.error("Teyitler çoğunlukla düşüş yönünde; formasyonla çelişiyor olabilir.")
