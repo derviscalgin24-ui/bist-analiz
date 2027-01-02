@@ -187,10 +187,22 @@ if not np.isnan(lik):
 
 
 def tablo(satirlar):
-    D_ = pd.DataFrame(satirlar, columns=["Gösterge", "Değer", "Durum", "Ne demek?"])
-    st.dataframe(D_, hide_index=True, use_container_width=True,
-                 column_config={"Gösterge": st.column_config.TextColumn(width="medium"), "Değer": st.column_config.TextColumn(width="small"),
-                                "Durum": st.column_config.TextColumn(width="small"), "Ne demek?": st.column_config.TextColumn(width="large")})
+    def renk(ds):
+        ds = str(ds)
+        if ds.startswith("🟢"): return "#16a34a"
+        if ds.startswith("🟡"): return "#d97706"
+        if ds.startswith("🔴"): return "#dc2626"
+        return "#6b7280"
+
+    h = ["<table style='width:100%;border-collapse:collapse;font-size:0.92rem'>",
+         "<tr style='text-align:left;color:#6b7280;font-size:0.8rem'><th style='padding:6px 8px'>Gösterge</th><th style='padding:6px 8px'>Değer</th><th style='padding:6px 8px'>Durum</th><th style='padding:6px 8px'>Ne demek?</th></tr>"]
+    for i_, (g_, v_, d_, n_) in enumerate(satirlar):
+        arka = "#f9fafb" if i_ % 2 == 0 else "#ffffff"
+        rk = renk(d_)
+        vk = f"<span style='background:{rk};color:#fff;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{v_}</span>" if rk != "#6b7280" else f"<span style='background:#e5e7eb;color:#111827;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{v_}</span>"
+        h.append(f"<tr style='background:{arka};border-top:1px solid #eef0f2'><td style='padding:7px 8px;font-weight:600'>{g_}</td><td style='padding:7px 8px'>{vk}</td><td style='padding:7px 8px;color:{rk};font-weight:600;white-space:nowrap'>{d_}</td><td style='padding:7px 8px;color:#374151'>{n_}</td></tr>")
+    h.append("</table>")
+    st.markdown("".join(h), unsafe_allow_html=True)
 
 
 st.markdown("### 💵 Kâr durumu")
@@ -247,11 +259,35 @@ if bs is not None and fin is not None:
            ("Dönen varlıklar", bs, ["Current Assets"]), ("Nakit", bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]),
            ("Kısa vadeli borçlar", bs, ["Current Liabilities"]), ("Toplam varlıklar", bs, ["Total Assets"]), ("Özkaynak", bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]),
            ("Finansal borç", bs, ["Total Debt"]), ("İşletme nakit akışı", cf, ["Operating Cash Flow"])]
-    nn = min(4, bs.shape[1])
-    T = pd.DataFrame([[ad_] + [tl(g(df_, nm_, i)) for i in range(nn)] for ad_, df_, nm_ in kal], columns=["Kalem"] + [str(bs.columns[i]) for i in range(nn)])
-    with st.expander("📅 Dönem dönem karşılaştırma (en yeni solda)"):
-        st.dataframe(T, hide_index=True, use_container_width=True)
-        st.caption("Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
+    nn = min(5, bs.shape[1])
+    kol = ["Kalem"] + [str(bs.columns[i]) for i in range(nn)]
+    T = pd.DataFrame([[ad_] + [tl(g(df_, nm_, i)) for i in range(nn)] for ad_, df_, nm_ in kal], columns=kol)
+    deg = []
+    for ad_, df_, nm_ in kal:
+        v0, v1 = num(g(df_, nm_, 0)), num(g(df_, nm_, 1)) if nn > 1 else np.nan
+        deg.append("-" if np.isnan(v0) or np.isnan(v1) or abs(v1) < 1 else f"%{(v0 - v1) / abs(v1) * 100:+.1f}")
+    T["Son dönem değişimi"] = deg
+
+    def boya(v):
+        try:
+            x = float(str(v).replace("%", "").replace("+", ""))
+        except Exception:
+            return ""
+        if str(v) == "-":
+            return "color:#9ca3af"
+        renk_ = "#16a34a" if x > 0 else "#dc2626"
+        return f"background-color:{renk_}22;color:{renk_};font-weight:600"
+
+    st.markdown("### 📅 Dönem dönem karşılaştırma (son dönem solda)")
+    try:
+        sty = T.style.map(boya, subset=["Son dönem değişimi"])
+    except Exception:
+        sty = T
+    st.dataframe(sty, hide_index=True, use_container_width=True)
+    st.caption("Son dönem değişimi: en yeni dönemin bir öncekine göre yüzde farkı; yeşil artış, kırmızı azalış. Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
+    eks = [ad_ for ad_, df_, nm_ in kal if np.isnan(num(g(df_, nm_, 0)))]
+    if eks:
+        st.warning("Bu dönemde kaynaktan gelmeyen kalemler: " + ", ".join(eks) + ". Kaynak (borsapy/Yahoo) bu satırları boş bırakmış olabilir; hesaplama hatası değildir.")
 
 with st.expander("✅ Veri doğru mu? Hızlı kontrol"):
     kt = []
@@ -294,6 +330,36 @@ def gemini(sis, paket, tavan=8000):
     return None, " | ".join(hata_l)
 
 
+st.markdown("### ❓ Boş görünen veriler neden yok?")
+kontroller = [
+    ("Hasılat", rev0, "Gelir tablosunda bu satır yok."),
+    ("Esas faaliyet kârı", op0, "Faaliyet kârı satırı gelmedi; bazı şirketlerde farklı adla raporlanır."),
+    ("Net kâr", ni0, "Net kâr satırı gelmedi."),
+    ("Dönen varlıklar", ca, "Bilançoda dönen varlık toplamı yok."),
+    ("Kısa vadeli borçlar", cl, "Bilançoda kısa vadeli borç toplamı yok; cari oran bu yüzden hesaplanamaz."),
+    ("Nakit", nakit, "Nakit ve benzeri satırı gelmedi."),
+    ("Stok", stok, "Stok satırı yok; asit-test oranı stok düşülmeden hesaplanır veya boş kalır."),
+    ("Finansal borç", debt, "Toplam finansal borç satırı yok; net borç hesaplanamaz."),
+    ("İşletme nakit akışı", cfo, "Nakit akış tablosu gelmedi."),
+    ("Özkaynak", oz, "Özkaynak satırı gelmedi; net borç/özkaynak hesaplanamaz."),
+]
+sorun = []
+for ad_, v_, neden in kontroller:
+    if np.isnan(num(v_)):
+        sorun.append((ad_, neden))
+if np.isnan(pay) or np.isnan(pd_tl):
+    sorun.append(("Pay sayısı / piyasa değeri", "Yahoo tarafındaki şirket bilgisi (info) boş döndü."))
+if sorun:
+    st.markdown("Aşağıdaki kalemler **kaynaktan hiç gelmedi**, yani veri çekilemedi. Hesap hatası değil:")
+    for ad_, neden in sorun:
+        st.markdown(f"- **{ad_}:** {neden}")
+else:
+    st.success("Temel bilanço kalemlerinin hepsi kaynaktan geldi. Boş görünen oran yoksa bölen sıfır veya negatif olduğu içindir; örneğin kısa vadeli borç sıfırsa cari oran hesaplanmaz.")
+if B_["kaynak"].startswith("borsapy"):
+    st.caption("Kaynak borsapy (KAP) ve son dönem " + donem + ". KAP'ta bazen kalemler farklı adla gelir; bu yüzden tek tek eşleştirilemeyen satır boş kalır. Rakamı KAP'taki resmi tablodan teyit et.")
+else:
+    st.caption("Kaynak Yahoo Finance ve son dönem " + donem + ". Yahoo, Türk şirketlerinde bazı kalemleri boş bırakabilir. KAP ile karşılaştır.")
+
 st.markdown("### 🤖 Yapay zeka yorumu")
 st.caption("Yukarıdaki tüm rakamları okuyup sade bir dille anlatır.")
 if st.button("🧠 Bilançoyu yapay zekaya okut"):
@@ -314,7 +380,7 @@ if st.button("🧠 Bilançoyu yapay zekaya okut"):
            "2) Puanlar (100 üzerinden, tek satır gerekçeli): Likidite, Nakit akışı, Kâr kalitesi, Borç, Genel. "
            "3) Neden böyle? En fazla 5 madde, rakamla. "
            "4) Olumlu yönler (en fazla 3). 5) Uyarılar (en fazla 4, her birinin nedeni). "
-           "6) Önceki dönemlere göre iyileşiyor mu bozuluyor mu. 7) Takip edilecekler: hangi rakam hangi seviyeye gelirse durum değişir. "
+           "6) Dönem dönem karşılaştırma tablosuna bakarak son dönemde hangi kalem iyileşti hangisi bozuldu; rakamla söyle. 7) Takip edilecekler: hangi rakam hangi seviyeye gelirse durum değişir. "
            "Eksik veriyi açıkça belirt. Al/sat çağrısı veya hedef fiyat verme; sonda tek cümleyle bunun model çıktısı olduğunu yaz. En fazla 500 kelime.")
     with st.spinner("Bilanço okunuyor..."):
         yan, md = gemini(sis, "\n".join(L))
