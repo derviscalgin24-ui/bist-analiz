@@ -56,7 +56,12 @@ def bilanco(sym):
         usd = float(yf.Ticker("USDTRY=X").history(period="5d")["Close"].dropna().iloc[-1])
     except Exception:
         usd = np.nan
-    return dict(bs=bs, fin=fin, cf=cf, info=info, usd=usd, kaynak=kaynak)
+    qbs = qfin = qcf = None
+    try:
+        qbs, qfin, qcf = t.quarterly_balance_sheet, t.quarterly_financials, t.quarterly_cashflow
+    except Exception:
+        pass
+    return dict(bs=bs, fin=fin, cf=cf, info=info, usd=usd, kaynak=kaynak, qbs=qbs, qfin=qfin, qcf=qcf)
 
 
 S = liste()
@@ -72,6 +77,7 @@ sec = st.selectbox("Hisse seç (yazarak arayabilirsin)", sem, index=sem.index("T
 r = S[S.Sembol == sec].iloc[0]
 B_ = bilanco(sec)
 info = B_["info"]; bs, fin, cf = B_["bs"], B_["fin"], B_["cf"]; usd = B_["usd"]
+qbs, qfin, qcf = B_.get("qbs"), B_.get("qfin"), B_.get("qcf")
 
 
 def num(x):
@@ -254,40 +260,87 @@ tablo([
      "Borsada serbestçe işlem gören pay." + ("" if np.isnan(flt) or np.isnan(pay) or pay <= 0 else f" Halka açıklık yaklaşık %{flt / pay * 100:.0f}.")),
 ])
 
+def renkli_deger(v, onceki):
+    if np.isnan(v):
+        return "<span style='background:#e5e7eb;color:#374151;padding:3px 9px;border-radius:6px'>-</span>"
+    m = tl(v)
+    if onceki is None or np.isnan(onceki) or abs(onceki) < 1:
+        return f"<span style='background:#f3f4f6;color:#111827;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{m}</span>"
+    if v > onceki:
+        return f"<span style='background:#16a34a;color:#fff;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{m}</span>"
+    if v < onceki:
+        return f"<span style='background:#dc2626;color:#fff;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{m}</span>"
+    return f"<span style='background:#f3f4f6;color:#111827;padding:3px 9px;border-radius:6px;font-weight:600;white-space:nowrap'>{m}</span>"
+
+
+def donem_html(basliklar, satirlar):
+    h = ["<table style='width:100%;border-collapse:collapse;font-size:0.88rem'>",
+         "<tr style='text-align:left;color:#6b7280;font-size:0.78rem'><th style='padding:6px 8px'>Kalem</th>"]
+    for bb in basliklar:
+        h.append(f"<th style='padding:6px 8px'>{bb}</th>")
+    h.append("</tr>")
+    for i_, (ad_, degerler) in enumerate(satirlar):
+        arka = "#f9fafb" if i_ % 2 == 0 else "#ffffff"
+        h.append(f"<tr style='background:{arka};border-top:1px solid #eef0f2'><td style='padding:7px 8px;font-weight:600'>{ad_}</td>")
+        for j_, vv in enumerate(degerler):
+            onceki = degerler[j_ + 1] if j_ + 1 < len(degerler) else np.nan
+            h.append(f"<td style='padding:7px 8px'>{renkli_deger(vv, onceki)}</td>")
+        h.append("</tr>")
+    h.append("</table>")
+    st.markdown("".join(h), unsafe_allow_html=True)
+
+
+st.markdown("### 📅 2026 çeyrek bilanço özeti (3 aylık dönemler)")
+QK = [("Hasılat", qfin, ["Total Revenue"]), ("Esas faaliyet kârı", qfin, ["Operating Income", "EBIT"]), ("Net kâr", qfin, ["Net Income"]),
+      ("Dönen varlıklar", qbs, ["Current Assets"]), ("Nakit", qbs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]),
+      ("Kısa vadeli borçlar", qbs, ["Current Liabilities"]), ("Finansal borç", qbs, ["Total Debt"]), ("Toplam varlıklar", qbs, ["Total Assets"]),
+      ("Özkaynak", qbs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]), ("İşletme nakit akışı", qcf, ["Operating Cash Flow"])]
+qkol = []
+for df_ in [qfin, qbs, qcf]:
+    if df_ is not None and not getattr(df_, "empty", True):
+        for c_ in df_.columns:
+            try:
+                if pd.Timestamp(c_).year == 2026 and pd.Timestamp(c_) not in qkol:
+                    qkol.append(pd.Timestamp(c_))
+            except Exception:
+                pass
+qkol = sorted(qkol, reverse=True)
+if qkol:
+    bas = [c_.strftime("%d.%m.%Y") for c_ in qkol]
+    qsat = []
+    for ad_, df_, nm_ in QK:
+        if df_ is None or getattr(df_, "empty", True):
+            qsat.append((ad_, [np.nan] * len(qkol)))
+            continue
+        de = []
+        for c_ in qkol:
+            try:
+                vals = [df_.loc[n, c_] for n in nm_ if n in df_.index and c_ in df_.columns]
+                de.append(num(vals[0]) if vals else np.nan)
+            except Exception:
+                de.append(np.nan)
+        qsat.append((ad_, de))
+    donem_html(bas, qsat)
+    st.caption("En yeni çeyrek solda. Yeşil kutu: o kalem bir önceki çeyreğe göre arttı. Kırmızı kutu: azaldı. Gri: karşılaştırma yok. Kaynak Yahoo çeyrek tabloları; KAP'ta bazı şirketler kümülatif (3A, 6A, 9A) açıklar, o yüzden çeyrek rakamları KAP ile birebir tutmayabilir. Yatırım tavsiyesi değildir.")
+else:
+    st.info("Kaynakta 2026 çeyrek (3 aylık) bilanço dönemi bulunamadı. Bu durumda aşağıdaki dönem tablosu yıllık dönemleri gösterir.")
+
 if bs is not None and fin is not None:
     kal = [("Satış geliri", fin, ["Total Revenue"]), ("Esas faaliyet kârı", fin, ["Operating Income", "EBIT"]), ("Net dönem kârı", fin, ["Net Income"]),
            ("Dönen varlıklar", bs, ["Current Assets"]), ("Nakit", bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]),
            ("Kısa vadeli borçlar", bs, ["Current Liabilities"]), ("Toplam varlıklar", bs, ["Total Assets"]), ("Özkaynak", bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]),
            ("Finansal borç", bs, ["Total Debt"]), ("İşletme nakit akışı", cf, ["Operating Cash Flow"])]
     nn = min(5, bs.shape[1])
-    kol = ["Kalem"] + [str(bs.columns[i]) for i in range(nn)]
-    T = pd.DataFrame([[ad_] + [tl(g(df_, nm_, i)) for i in range(nn)] for ad_, df_, nm_ in kal], columns=kol)
-    deg = []
+    bas = [str(bs.columns[i]) for i in range(nn)]
+    sat = []
     for ad_, df_, nm_ in kal:
-        v0, v1 = num(g(df_, nm_, 0)), num(g(df_, nm_, 1)) if nn > 1 else np.nan
-        deg.append("-" if np.isnan(v0) or np.isnan(v1) or abs(v1) < 1 else f"%{(v0 - v1) / abs(v1) * 100:+.1f}")
-    T["Son dönem değişimi"] = deg
-
-    def boya(v):
-        try:
-            x = float(str(v).replace("%", "").replace("+", ""))
-        except Exception:
-            return ""
-        if str(v) == "-":
-            return "color:#9ca3af"
-        renk_ = "#16a34a" if x > 0 else "#dc2626"
-        return f"background-color:{renk_}22;color:{renk_};font-weight:600"
-
-    st.markdown("### 📅 Dönem dönem karşılaştırma (son dönem solda)")
-    try:
-        sty = T.style.map(boya, subset=["Son dönem değişimi"])
-    except Exception:
-        sty = T
-    st.dataframe(sty, hide_index=True, use_container_width=True)
-    st.caption("Son dönem değişimi: en yeni dönemin bir öncekine göre yüzde farkı; yeşil artış, kırmızı azalış. Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
-    eks = [ad_ for ad_, df_, nm_ in kal if np.isnan(num(g(df_, nm_, 0)))]
+        sat.append((ad_, [num(g(df_, nm_, i)) for i in range(nn)]))
+    st.markdown("### 📅 Yıllık dönem karşılaştırması (son dönem solda)")
+    donem_html(bas, sat)
+    eks = [ad_ for ad_, de in sat if all(np.isnan(x) for x in de)]
     if eks:
-        st.warning("Bu dönemde kaynaktan gelmeyen kalemler: " + ", ".join(eks) + ". Kaynak (borsapy/Yahoo) bu satırları boş bırakmış olabilir; hesaplama hatası değildir.")
+        st.warning("Kaynaktan hiç gelmeyen kalemler: " + ", ".join(eks) + ". Veri çekilemediği içindir, hesap hatası değil.")
+    st.caption("Yeşil kutu: bir önceki döneme göre artış, kırmızı: azalış. Kümülatif raporlama (3A, 6A, 9A, yıllık) ve enflasyon muhasebesi (TMS 29) dönemleri karşılaştırmayı bozabilir; KAP'tan doğrula.")
 
 with st.expander("✅ Veri doğru mu? Hızlı kontrol"):
     kt = []
