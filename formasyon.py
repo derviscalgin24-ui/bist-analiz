@@ -58,7 +58,7 @@ def detect(d, tf="Günlük"):
     if d is None or len(d) < 80:
         return []
     dd = d.tail(160).copy(); n = len(dd); c = float(dd.close.iloc[-1])
-    vr = float(dd.volume.iloc[-1] / dd.volma.iloc[-1]) if dd.volma.iloc[-1] else 1.0
+    vr = float(dd.volume.iloc[-1] / dd.volma.iloc[-1]) if "volma" in dd.columns and dd.volma.iloc[-1] else 1.0
     idx = dd.index
     H, L = _piv(dd)
     out = []
@@ -183,12 +183,13 @@ def teyitler(d):
         ek("EMA dizilimi", -1, "Fiyat EMA50 altında, EMA50 EMA200 altında; trend aşağı.")
     else:
         ek("EMA dizilimi", 0, "EMA'lar karışık; trend yönü belirsiz.")
-    mac, sig = dd.macd, dd.macd_sig
+    mac = dd.macd
+    sig = dd.msig if "msig" in dd.columns else dd.macd_sig
     if len(mac) > 3 and mac.iloc[-1] > sig.iloc[-1] and mac.iloc[-2] <= sig.iloc[-2]:
         ek("MACD kesişimi", 1, "MACD sinyal çizgisini yukarı kesti.")
     elif len(mac) > 3 and mac.iloc[-1] < sig.iloc[-1] and mac.iloc[-2] >= sig.iloc[-2]:
         ek("MACD kesişimi", -1, "MACD sinyal çizgisini aşağı kesti.")
-    vr = float(dd.volume.iloc[-1] / dd.volma.iloc[-1]) if dd.volma.iloc[-1] else 1.0
+    vr = float(dd.volume.iloc[-1] / dd.volma.iloc[-1]) if "volma" in dd.columns and dd.volma.iloc[-1] else 1.0
     ek("Hacim", 1 if vr >= 1.5 else 0, f"Hacim ortalamanın {vr:.2f} katı." + (" Hacim patlaması var." if vr >= 1.5 else ""))
     hh = float(dd.high.iloc[-61:-1].max()); ll = float(dd.low.iloc[-61:-1].min())
     if c > hh:
