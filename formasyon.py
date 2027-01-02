@@ -113,7 +113,7 @@ def detect(d, tf="Günlük"):
         P = [p for p in P if p[0] >= n - 130]
         if len(P) < 3:
             continue
-        (i1, a), (i2, b), (i3, e) = P[-3]
+        (i1, a), (i2, b), (i3, e) = P[-3], P[-2], P[-1]
         if not (8 <= i2 - i1 <= 60 and 8 <= i3 - i2 <= 60 and i3 >= n - 50):
             continue
         if kind == "obo" and b > a * 1.03 and b > e * 1.03 and abs(a - e) / ((a + e) / 2) < 0.08:
