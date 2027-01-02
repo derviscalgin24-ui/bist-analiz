@@ -611,13 +611,59 @@ with tabs[14]:
                     (st.success if tp_["yon"] > 0 else st.error)(f"{tp_['tip']}: {tp_['ack']}")
                 sp_ = ay_["stops"]; z1, z2, z3 = st.columns(3)
                 z1.metric("Yapı stopu", f"{sp_['yapi']:.2f}"); z2.metric("2 ATR stopu", f"{sp_['atr']:.2f}"); z3.metric("İz süren stop", f"{sp_['trailing']:.2f}")
-                cs_ = st.columns(3)
-                for col_, h_ in zip(cs_, uf_):
-                    with col_:
-                        st.markdown(f"**{h_['ad']}**"); st.caption(h_["sure"])
-                        st.metric("Yön", h_["yon"], None if pd.isna(h_["puan"]) else f"{h_['puan']:+.0f} puan")
-                        st.markdown("Yukarı seviyeler: " + RD._fmt(h_["up"])); st.markdown("Aşağı seviyeler: " + RD._fmt(h_["dn"]))
-                        for n_ in h_["neden"][:6]: st.markdown(f"- {n_}")
+                def _sade(x):
+                    m_ = {"Haftalık yapı: yüksek tepe + yüksek dip": "Tepeler ve dipler yükseliyor: haftalık trend yukarı",
+                          "Haftalık yapı: düşük tepe + düşük dip": "Tepeler ve dipler alçalıyor: haftalık trend aşağı",
+                          "Haftalık EMA10 < EMA30": "Kısa ortalama uzun ortalamanın altında: haftalık yön aşağı",
+                          "Haftalık EMA10 > EMA30": "Kısa ortalama uzun ortalamanın üstünde: haftalık yön yukarı",
+                          "Haftalık MACD histogramı pozitif, yükseliyor": "Momentum toparlanıyor (MACD pozitif ve artıyor)",
+                          "Haftalık MACD histogramı negatif, yükseliyor": "Momentum zayıf ama toparlanıyor (MACD negatif, artıyor)",
+                          "Haftalık MACD histogramı negatif, düşüyor": "Momentum zayıflıyor (MACD negatif ve azalıyor)",
+                          "Uzun vadeli yapı: alçalan tepe ve dipler": "Uzun vadede tepeler ve dipler alçalıyor: düşüş trendi",
+                          "Uzun vadeli yapı: yükselen tepe ve dipler": "Uzun vadede tepeler ve dipler yükseliyor: yükseliş trendi",
+                          "Yatay / karışık": "Yön belirsiz, yatay seyir",
+                          "Yatay / belirsiz": "Yön belirsiz, yatay seyir"}
+                    if x in m_: return m_[x]
+                    x = x.replace("Haftalık RSI", "RSI (haftalık)")
+                    x = x.replace("(aşırı satım bölgesi)", ": aşırı satıldı, tepki gelebilir")
+                    x = x.replace("(aşırı alım bölgesi)", ": aşırı alındı, düzeltme riski")
+                    x = x.replace("26 haftalık aralığın", "Son 26 haftanın dibine yakın, aralığın")
+                    x = x.replace("52 haftalık aralığın", "Son 52 haftanın dibine yakın, aralığın")
+                    x = x.replace("52 haftalık zirveden", "Zirvesinden")
+                    x = x.replace("12 aylık getiri", "Son 1 yıllık getiri")
+                    x = x.replace("EMA200 eğimi son 1 ayda", "200 günlük ortalamanın son 1 aylık eğimi")
+                    x = x.replace("Fiyat EMA200 altında", "Fiyat 200 günlük ortalamanın altında: uzun trend zayıf")
+                    x = x.replace("Fiyat EMA200 üstünde", "Fiyat 200 günlük ortalamanın üstünde: uzun trend güçlü")
+                    return x
+
+                def _kart(h_):
+                    yon = str(h_["yon"]); puan = h_["puan"]
+                    if "Yükseliş" in yon:
+                        ok, rk, arka, et = "⬆️", "#16a34a", "#f0fdf4", "Yükseliş"
+                    elif "Düşüş" in yon:
+                        ok, rk, arka, et = "⬇️", "#dc2626", "#fef2f2", "Düşüş"
+                    else:
+                        ok, rk, arka, et = "➡️", "#6b7280", "#f9fafb", "Yatay / belirsiz"
+                    p_txt = "—" if pd.isna(puan) else f"{puan:+.0f} puan"
+                    aciklama = ("Kısa vadede " if "Yakın" in h_["ad"] else "Orta vadede " if "Orta" in h_["ad"] else "Uzun vadede ")
+                    up = h_["up"]; dn = h_["dn"]
+                    cumle = aciklama + (et.lower() + ". ")
+                    if up: cumle += f"{up[0]:.2f} üstünde kalıcılık yukarı yolu açar" + (f", sıradaki {up[1]:.2f}" if len(up) > 1 else "") + ". "
+                    if dn: cumle += f"{dn[0]:.2f} altında kapanış aşağı baskıyı artırır" + (f", sıradaki {dn[1]:.2f}" if len(dn) > 1 else "") + "."
+                    upc = " ".join(f"<span style='background:#dcfce7;color:#166534;padding:2px 8px;border-radius:6px;font-weight:600'>{p_:.2f}</span>" for p_ in up) or "—"
+                    dnc = " ".join(f"<span style='background:#fee2e2;color:#991b1b;padding:2px 8px;border-radius:6px;font-weight:600'>{p_:.2f}</span>" for p_ in dn) or "—"
+                    ned = "".join(f"<li style='margin:2px 0;color:#374151'>{_sade(x_)}</li>" for x_ in h_["neden"][:5])
+                    st.markdown(f"""<div style='background:{arka};border:1px solid {rk}33;border-left:5px solid {rk};border-radius:10px;padding:12px 14px;margin-bottom:10px'>
+<div style='display:flex;justify-content:space-between;align-items:center'>
+<div><span style='font-size:1.05rem;font-weight:700'>{h_['ad']}</span><br><span style='color:#6b7280;font-size:0.8rem'>{h_['sure']}</span></div>
+<div style='text-align:right'><span style='font-size:1.6rem'>{ok}</span><br><span style='color:{rk};font-weight:700'>{et}</span><br><span style='font-size:0.8rem;color:#6b7280'>{p_txt}</span></div></div>
+<div style='margin:8px 0;font-size:0.9rem;color:#111827'>{cumle}</div>
+<div style='font-size:0.82rem;margin:4px 0'>Yukarı seviyeler: {upc}</div>
+<div style='font-size:0.82rem;margin:4px 0'>Aşağı seviyeler: {dnc}</div>
+<ul style='margin:8px 0 0 18px;padding:0;font-size:0.82rem'>{ned}</ul></div>""", unsafe_allow_html=True)
+
+                for h_ in uf_:
+                    _kart(h_)
                 st.markdown("#### 🧠 Analist yorumu (kural tabanlı)")
                 for t_ in RD.analist_notu(rs_, uf_, ek_, c0_): st.markdown(t_)
                 for t_ in RD.explain(rs_, ay_)[1:]: st.markdown(t_)
