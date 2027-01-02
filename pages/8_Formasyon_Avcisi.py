@@ -14,29 +14,42 @@ st.caption("BIST'in tamamını günlük ve haftalık tarar; dönüş formasyonla
 @st.cache_data(ttl=1800, show_spinner="BIST taranıyor, formasyonlar aranıyor...")
 def tara(tf):
     rows = []
-    for s in E.SYMBOLS:
+    taranan = 0
+    hatalar = []
+    for s in list(E.SYMBOLS):
         try:
             df = E.prices(s)
-            if df is None or len(df) < 170:
+            if df is None or len(df) < 120:
                 continue
             d = E.indicators(df) if tf == "Günlük" else RD.haftalik(df)
-            if d is None or len(d) < 90:
+            if d is None or len(d) < 60:
                 continue
+            taranan += 1
             c = float(d.close.iloc[-1])
             for p in FM.detect(d, tf):
                 rows.append(dict(Sembol=s, Fiyat=round(c, 2), Zaman=tf, Formasyon=p["Formasyon"], Yon=p["Yon"], Durum=p["Durum"],
                                  Guven=p["Guven"], Seviye=p["Seviye"], Hedef=p["Hedef"], Iptal=p["Iptal"], Oncelik=p["Oncelik"], Aciklama=p["Aciklama"]))
-        except Exception:
-            continue
-    return pd.DataFrame(rows)
+        except Exception as ex:
+            hatalar.append(f"{s}: {type(ex).__name__}: {str(ex)[:90]}")
+    return pd.DataFrame(rows), taranan, hatalar
 
 
 sek = st.radio("Zaman dilimi", ["Günlük", "Haftalık", "İkisi"], horizontal=True, index=0)
 tf_list = ["Günlük", "Haftalık"] if sek == "İkisi" else [sek]
-P = pd.concat([tara(t) for t in tf_list], ignore_index=True) if E.SYMBOLS else pd.DataFrame()
+sonuc = [tara(t) for t in tf_list]
+P = pd.concat([x[0] for x in sonuc], ignore_index=True) if sonuc else pd.DataFrame()
+_tar = sum(x[1] for x in sonuc); _hat = [h for x in sonuc for h in x[2]]
+st.caption(f"{len(list(E.SYMBOLS))} hisseden {_tar} tanesi tarandı, {len(P)} formasyon kaydı çıktı." + (f" {len(_hat)} hissede hata oluştu." if _hat else ""))
 
 if P.empty:
-    st.info("Formasyon bulunamadı. Veriyi ana sayfadan güncellemeyi dene.")
+    st.warning("Formasyon bulunamadı. Aşağıdaki bilgiler nedenini gösterir.")
+    if _tar == 0:
+        st.error("Hiç hisse taranamadı: fiyat verisi 120 bardan kısa veya boş. Ana sayfada 'Şimdi güncelle'ye bas, sonra tekrar dene.")
+    elif _hat:
+        st.code("\n".join(_hat[:10]))
+        st.caption("Yukarıdaki hatalar tarama sırasında oluştu. Bana bu metni gönder, düzelteyim.")
+    else:
+        st.info("Veri tarandı ama seçili zaman diliminde kurala uyan formasyon çıkmadı. Zaman dilimini değiştir veya veriyi güncelle.")
     st.stop()
 
 tey = int((P.Durum == "Kırılım (teyitli)").sum()); yak = int((P.Durum == "Kırılıma yakın").sum())
