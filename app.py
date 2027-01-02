@@ -343,15 +343,84 @@ with tabs[13]:
         except Exception: return str(v)
     st.markdown(f"**{pick}** · sinyal **{r.MotorSinyal}** · puan {fm(r.SinyalPuan,1)} · değerleme **{r.DegerlemeEtiket}** · makul değer {fm(r.get('MakulDeger'))} (güvenlik marjı %{fm(r.get('GuvenlikMarji'),1)})")
     st.caption(r.Gerekce)
+    def num(v):
+        try:
+            return None if v is None or pd.isna(v) else float(v)
+        except Exception:
+            return None
+
+    def satir(lab, val, durum, aciklama):
+        renk = {"iyi": "#16a34a", "kotu": "#dc2626", "orta": "#d97706", "bilgi": "#6b7280"}[durum]
+        ikon = {"iyi": "🟢 Olumlu", "kotu": "🔴 Olumsuz", "orta": "🟡 Orta", "bilgi": "⚪ Bilgi"}[durum]
+        st.markdown(f"**{lab}:** {val} — <span style='color:{renk};font-weight:600'>{ikon}</span> · {aciklama}", unsafe_allow_html=True)
+
+    def derece(v, iyi, kotu, ters=False):
+        if v is None:
+            return "bilgi"
+        if ters:
+            return "iyi" if v <= iyi else ("kotu" if v >= kotu else "orta")
+        return "iyi" if v >= iyi else ("kotu" if v <= kotu else "orta")
+
+    st.markdown("#### Sade özet: bu hisse nasıl?")
+    st.caption("Her satırda veri, renkli yorum ve neden yazıyor. Eşikler sektöre göre değişebilir; banka ve holdinglerde bazı oranlar farklı okunur.")
+
+    st.markdown("**Şirket pahalı mı, ucuz mu?**")
+    fk = num(r.FK)
+    satir("F/K (fiyat / kâr)", fm(fk, 1), "iyi" if fk is not None and 0 < fk < 10 else ("kotu" if fk is not None and (fk <= 0 or fk > 20) else "orta"),
+          "Kazançının kaç katı fiyatlandığı. 10'un altı ucuz sayılır; 0 veya negatifse şirket zarar ediyor demektir." if fk is not None and fk > 0 else "Şirket zararda ya da veri yok; F/K bu durumda anlamlı değil.")
+    pddd = num(r.PDDD)
+    satir("PD/DD (piyasa / defter değeri)", fm(pddd), "iyi" if pddd is not None and 0 < pddd < 1 else ("kotu" if pddd is not None and pddd > 3 else "orta"),
+          "Şirketin özkaynağına göre fiyatı. 1'in altı defter değerinin altında, yani iskontolu işlem görüyor.")
+    fds = num(r.FDSatis)
+    satir("FD/Satış (borç dahil satış çarpanı)", fm(fds), "bilgi" if fds is not None and fds < 0 else ("iyi" if fds is not None and fds < 1 else "orta"),
+          "Satışlarının kaç katı. Negatif çıkması veri veya bilanço yapısı kaynaklı olabilir, tek başına yorumlamayın.")
+    tmp = num(r.TemettuVerim)
+    satir("Temettü verimi", fm(tmp, 1, True) if tmp is not None else "—", "iyi" if tmp is not None and tmp >= 0.03 else ("orta" if tmp is not None and tmp > 0 else "bilgi"),
+          "Kârın ne kadarını nakit olarak dağıttığı. Yüksek verim düzenli gelir demek; sıfırsa kâr dağıtılmıyor.")
+
+    st.markdown("**Şirket kâr ediyor mu?**")
+    roe = num(r.ROEraw)
+    satir("ROE (özkaynak kârlılığı)", fm(roe, 1, True), derece(roe, 15, 0), "Özkaynağın yıllık getirisi. %15 üstü güçlü, negatifse zarar var.")
+    nm = num(r.NetMarj)
+    satir("Net marj", fm(nm, 1, True), derece(nm, 5, 0), "Her 100 TL satıştan kalan net kâr. Negatifse satışlar zararla yapılıyor.")
+    gb = num(r.Buyume)
+    satir("Gelir büyümesi", fm(gb, 1, True), derece(gb, 10, 0), "Satışların yıllık değişimi. Negatifse küçülüyor.")
+    kb = num(r.KarBuyume)
+    satir("Kâr büyümesi", fm(kb, 1, True), derece(kb, 20, 0), "Kârın yıllık değişimi. Çok yüksek çıkarsa geçen yılın düşük kârından kaynaklanan baz etkisi olabilir.")
+
+    st.markdown("**Borcu ödeyebilir mi?**")
+    nd = num(r.NetBorcFAVOK)
+    satir("Net borç / FAVÖK", fm(nd, 1), "iyi" if nd is not None and nd < 2 else ("kotu" if nd is not None and nd > 4 else "orta"),
+          "Borcu kaç yıllık kârla kapatabildiği. 2'nin altı rahat, 4'ün üstü riskli.")
+    co = num(r.CariOran)
+    satir("Cari oran", fm(co), derece(co, 1.5, 1.0), "Kısa vadeli borcun dönen varlıkla karşılanması. 1'in altı ödeme sıkışıklığı riski.")
+    st.markdown(f"**Nakit riski:** {r.Nakit} — " + ("<span style='color:#16a34a;font-weight:600'>🟢 Olumlu</span> · Kısa vadede nakit sıkıntısı sinyali yok." if str(r.Nakit).lower().startswith("yeşil") else "<span style='color:#dc2626;font-weight:600'>🔴 Olumsuz</span> · Nakit tarafında dikkat gerekiyor."), unsafe_allow_html=True)
+    pio = num(r.Piotroski)
+    satir("Piotroski", fm(pio, 0), "iyi" if pio is not None and pio >= 7 else ("kotu" if pio is not None and pio <= 3 else "orta"), "0-9 arası finansal sağlık puanı. 7 üstü güçlü.")
+    alt = num(r.Altman)
+    satir("Altman (iflas riski)", fm(alt), "iyi" if alt is not None and alt > 2.6 else ("kotu" if alt is not None and alt < 1.8 else "orta"), "2.6 üstü güvenli bölge, 1.8 altı iflas riski yüksek.")
+
+    st.markdown("**Grafik ve piyasa davranışı**")
+    rsi = num(r.RSI)
+    satir("RSI", fm(rsi, 0), "kotu" if rsi is not None and rsi > 70 else ("orta" if rsi is not None else "bilgi"), "70 üstü aşırı alım, düzeltme riski. 30 altı aşırı satım, tepki gelebilir.")
+    atr = num(r.ATRyuzde)
+    satir("Günlük oynaklık (ATR %)", fm(atr), "kotu" if atr is not None and atr > 5 else "orta", "Günlük ortalama fiyat salınımı. %5 üstü sert hareket demek, zarar kes geniş tutulmalı.")
+    hc = num(r.IslemHacmi)
+    satir("İşlem hacmi (mn TL)", fm(hc, 0), "iyi" if hc is not None and hc >= 20 else ("kotu" if hc is not None and hc < 5 else "orta"), "Günlük alım satım tutarı. Çok düşükse alıp satmak zorlaşır.")
+    sk = num(r.Skor)
+    satir("Teknik skor", fm(sk, 0), derece(sk, 60, 40), "Trend, momentum ve hacmin bileşik puanı. 60 üstü güçlü teknik görünüm.")
+    st.caption(r.Gerekce)
+
     card = [
         ("Değerleme", [("F/K", fm(r.FK, 1)), ("PD/DD", fm(r.PDDD)), ("PEG", fm(r.PEG)), ("FD/FAVÖK", fm(r.FDFAVOK, 1)), ("FD/Satış", fm(r.FDSatis)), ("PD/Satış", fm(r.PDSatis)), ("Temettü verimi", fm(r.TemettuVerim)), ("HBK (EPS)", fm(r.EPS)), ("Defter değeri/hisse", fm(r.BVPS)), ("Piyasa değeri (mn TL)", fm(r.PiyasaDeg / 1e6 if pd.notna(r.PiyasaDeg) else np.nan, 0))]),
         ("Kârlılık ve büyüme", [("ROE", fm(r.ROEraw, 1, True)), ("ROA", fm(r.ROA, 1, True)), ("ROIC", fm(r.ROIC, 1, True)), ("Brüt marj", fm(r.BrutMarj, 1, True)), ("Faaliyet marjı", fm(r.FaalMarj, 1, True)), ("Net marj", fm(r.NetMarj, 1, True)), ("Gelir büyümesi", fm(r.Buyume, 1, True)), ("Kâr büyümesi", fm(r.KarBuyume, 1, True))]),
         ("Borç ve nakit", [("Net borç/FAVÖK", fm(r.NetBorcFAVOK, 1)), ("Faiz karşılama", fm(r.FaizKarsilama, 1)), ("Cari oran", fm(r.CariOran)), ("Hızlı oran", fm(r.HizliOran)), ("Borç/özkaynak", fm(r.BorcOzkaynak, 0)), ("Nakit riski", str(r.Nakit)), ("Altman", fm(r.Altman)), ("Piotroski", fm(r.Piotroski, 0)), ("Beneish", fm(r.Beneish))]),
         ("Teknik", [("Skor", fm(r.Skor, 0)), ("RSI", fm(r.RSI, 0)), ("ADX", fm(r.ADX, 0)), ("ATR %", fm(r.ATRyuzde)), ("Hacim oranı", fm(r.get("HacimOran"))), ("Beta", fm(r.Beta)), ("İşlem hacmi (mn TL)", fm(r.IslemHacmi, 0)), ("Sistem sinyali", str(r.Sinyal))]),
     ]
-    for ttl, items in card:
-        st.markdown(f"**{ttl}**"); cs = st.columns(4)
-        for n_, (lab, val) in enumerate(items): cs[n_ % 4].metric(lab, val)
+    with st.expander("Tüm çarpan ve göstergeler (ayrıntılı tablo)"):
+        for ttl, items in card:
+            st.markdown(f"**{ttl}**"); cs = st.columns(4)
+            for n_, (lab, val) in enumerate(items): cs[n_ % 4].metric(lab, val)
     ok_, rk_, stop_ = SG.thesis(r)
     st.markdown("**Hisse tezi (kurallara dayalı)**")
     st.markdown("İlgi çekici yönler: " + ("; ".join(ok_) if ok_ else "belirgin yok") + ".")
