@@ -431,10 +431,72 @@ with tabs[13]:
     if b1.button("📣 Analist hedefi ve ortaklık yapısı", key="anl"):
         try:
             res_ = B.analyst(pick)
-            for k_, v_ in res_.items(): st.markdown(f"**{k_}**"); st.write(v_)
+            tg = res_.get("analyst_price_targets") or {}
+            if isinstance(tg, dict) and tg.get("mean"):
+                cur = num(tg.get("current")) or num(r.Fiyat)
+                ort, alt, ust, med_ = num(tg.get("mean")), num(tg.get("low")), num(tg.get("high")), num(tg.get("median"))
+                fark = (ort / cur - 1) * 100 if cur and not np.isnan(ort) else np.nan
+                st.markdown("**Analist hedefleri**")
+                cc = st.columns(4)
+                cc[0].metric("Ortalama hedef", f"{ort:,.2f} ₺" if not np.isnan(ort) else "-")
+                cc[1].metric("En düşük", f"{alt:,.2f} ₺" if not np.isnan(alt) else "-")
+                cc[2].metric("En yüksek", f"{ust:,.2f} ₺" if not np.isnan(ust) else "-")
+                cc[3].metric("Analist sayısı", f"{int(num(tg.get('numberOfAnalysts')) or 0)}")
+                if not np.isnan(fark):
+                    rk_ = "iyi" if fark > 0 else "kotu"
+                    lab = "yukarı potansiyel" if fark > 0 else "aşağı risk"
+                    satir("Ortalama hedefe göre", f"%{fark:+.1f}", rk_, f"Fiyat {cur:,.2f} ₺; analistlerin ortalama hedefi {ort:,.2f} ₺. Bu, {lab} demek. Hedefler geçmişe bakar, garanti değildir.")
+                st.caption("Bu hedefler aracı kurum analistlerinin görüşüdür; yatırım tavsiyesi değildir.")
+            rs = res_.get("recommendations_summary") or {}
+            if isinstance(rs, dict) and any(rs.get(k) for k in ["strongBuy", "buy", "hold", "sell", "strongSell"]):
+                st.markdown("**Analist önerileri**")
+                adl = [("strongBuy", "Güçlü al", "#16a34a"), ("buy", "Al", "#22c55e"), ("hold", "Tut", "#d97706"), ("sell", "Sat", "#f97316"), ("strongSell", "Güçlü sat", "#dc2626")]
+                top = sum(int(rs.get(k) or 0) for k, _, _ in adl)
+                h = []
+                for k, ad_, rk2 in adl:
+                    sn = int(rs.get(k) or 0)
+                    if sn > 0:
+                        h.append(f"<span style='background:{rk2};color:#fff;padding:3px 10px;border-radius:6px;margin-right:6px;font-weight:600'>{ad_}: {sn}</span>")
+                st.markdown("".join(h) if h else "Öneri yok.", unsafe_allow_html=True)
+                if top:
+                    st.caption(f"Toplam {top} analist. Çoğunluk " + ("al yönünde." if int(rs.get('buy') or 0) + int(rs.get('strongBuy') or 0) > top / 2 else "temkinli."))
+            mh = res_.get("major_holders") or {}
+            st.markdown("**Ortaklık yapısı**")
+            rows_ = []
+            if isinstance(mh, dict) and "Percentage" in mh:
+                rows_ = [(k_, num(v_)) for k_, v_ in mh["Percentage"].items()]
+            elif isinstance(mh, dict):
+                rows_ = [(k_, num(v_)) for k_, v_ in mh.items()]
+            rows_ = [(k_, v_) for k_, v_ in rows_ if v_ is not None and not np.isnan(v_)]
+            if rows_:
+                if max(v_ for _, v_ in rows_) <= 1:
+                    rows_ = [(k_, v_ * 100) for k_, v_ in rows_]
+                rows_ = sorted(rows_, key=lambda x: -x[1])
+                for k_, v_ in rows_:
+                    st.markdown(f"<div style='display:flex;justify-content:space-between;background:#f3f4f6;border-radius:6px;padding:5px 10px;margin:3px 0'><span>{k_}</span><b>%{v_:.2f}</b></div>", unsafe_allow_html=True)
+                if rows_[0][1] >= 50:
+                    st.caption(f"Şirketin yarısından fazlası tek ortakta (%{rows_[0][1]:.1f}). Bu, kararların tek elde olduğu anlamına gelebilir; küçük yatırımcı için yönetim riski sayılır.")
+                else:
+                    st.caption("Ortaklık dağılmış görünüyor; tek bir ortak şirketi doğrudan kontrol etmiyor.")
+            else:
+                st.info("Ortaklık verisi kaynaktan gelmedi.")
         except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
     if b2.button("🔧 borsapy testi", key="bpt"):
-        try: st.write(B.raw_labels(pick))
+        try:
+            res_ = B.raw_labels(pick)
+            if "hata" in res_:
+                st.error(res_["hata"])
+            with st.expander("Ham satır etiketleri", expanded=False):
+                for k_, v_ in (res_.get("ham_gelir_satirlari") or {}).items():
+                    st.markdown(f"**{k_}**")
+                    st.dataframe(pd.DataFrame({"Dönem": res_.get("sutunlar", [])[:len(v_)], "Değer": v_}), hide_index=True, use_container_width=True)
+            with st.expander("Eşleştirilen kalemler", expanded=True):
+                e_ = res_.get("islenmis") or {}
+                if e_:
+                    st.dataframe(pd.DataFrame(e_, index=res_.get("islenmis_sutunlar") or []), use_container_width=True)
+                else:
+                    st.info("Gelir tablosu kalemleri eşleştirilemedi.")
+            st.caption("Bu bölüm veri kaynağının ham etiketlerini gösterir; normal kullanımda bakman gerekmez.")
         except Exception as ex_: st.error(f"{type(ex_).__name__}: {str(ex_)[:200]}")
 
 with tabs[14]:
